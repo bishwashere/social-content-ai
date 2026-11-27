@@ -17,6 +17,7 @@ import { schedulePost } from "@/server-actions/schedule-post";
 import { logger } from "@/utils/logger";
 import { applyPlaceholders, getProjectPlaceholders } from "@/lib/placeholders";
 import { repeatEndedCampaigns } from "@/lib/repeat-campaign";
+import { getPostProcessingWindow } from "@/lib/post-processing-window";
 
 export const dynamic = "force-dynamic";
 // Increase timeout for blog generation (Vercel Pro allows up to 60s, Hobby is 10s)
@@ -112,18 +113,12 @@ export const GET = applyMiddleware(
 
     await repeatEndedCampaigns().catch(err => console.error("[repeat-campaign] Error:", err));
     
-    // Query for pending posts
-    // Use a slightly more lenient date range to account for potential timezone issues
-    // Check for posts scheduled up to 1 hour in the future (to catch edge cases)
-    const oneHourFromNow = new Date(now.getTime() + 60 * 60 * 1000);
-    console.log(`⏰ Query range: up to ${oneHourFromNow.toISOString()}`);
-    
+    // Globally restrict automatic publishing/recovery to today and yesterday.
+    const processingWindow = getPostProcessingWindow(now);
     const pending = await prisma.scheduledPost.findMany({
       where: {
         status: "pending",
-        date: {
-          lte: oneHourFromNow, // Slightly more lenient to catch timezone edge cases
-        },
+        date: processingWindow,
       },
       include: {
         project: {
@@ -152,9 +147,7 @@ export const GET = applyMiddleware(
       where: {
         status: "processing",
         platform: "webhook",
-        date: {
-          lte: oneHourFromNow, // Use same lenient range
-        },
+        date: processingWindow,
         // Include posts that are either:
         // - Recently updated (ready for Steps 3 & 4 after Python app completes Steps 1 & 2)
         // - Stuck (not updated in 10+ minutes, for recovery)
@@ -1176,9 +1169,7 @@ export const GET = applyMiddleware(
       where: {
         status: "processing",
         platform: "threads", // for now only threads require post processing
-        date: {
-          lte: new Date(),
-        },
+        date: getPostProcessingWindow(),
       },
       include: {
         project: {

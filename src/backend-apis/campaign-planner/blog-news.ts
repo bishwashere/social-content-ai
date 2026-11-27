@@ -1,7 +1,7 @@
 "use server";
 
 import { fetchRedditPosts, fetchHackerNewsPosts } from "@/backend-apis/metrics/actions";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { generateOpenAIText, BLOG_OUTPUT_SCHEMA } from "@/lib/openai";
 import { prisma } from "@/lib/prisma";
 import axios from "axios";
 import { logger } from "@/utils/logger";
@@ -589,171 +589,12 @@ export async function fetchArticleForTopics(
   }
 }
 
-/**
- * Get API key states from database and prioritize non-exhausted keys
- */
-async function getPrioritizedApiKeys(): Promise<Array<{ key: string; keyName: string; keyIndex: number }>> {
-  const allKeys = [
-    { key: process.env.GEMINI_API_KEY || "", keyName: "GEMINI_API_KEY", keyIndex: 0 },
-    { key: process.env.GEMINI_API_KEY_1 || "", keyName: "GEMINI_API_KEY_1", keyIndex: 1 },
-    { key: process.env.GEMINI_API_KEY_2 || "", keyName: "GEMINI_API_KEY_2", keyIndex: 2 },
-  ].filter(item => item.key.trim() !== "");
-
-  if (allKeys.length === 0) {
-    return [];
-  }
-
-  // Get key states from database
-  const keyStates = await prisma.geminiApiKeyState.findMany({
-    where: {
-      keyName: { in: allKeys.map(k => k.keyName) },
-    },
-  });
-
-  const now = new Date();
-  const keyStateMap = new Map(keyStates.map((ks: typeof keyStates[0]) => [ks.keyName, ks]));
-
-  // Separate keys into three categories:
-  // 1. Never exhausted (highest priority)
-  // 2. Exhausted but retry time passed (medium priority - reset them)
-  // 3. Still exhausted (lowest priority)
-  const neverExhaustedKeys: typeof allKeys = [];
-  const resetKeys: typeof allKeys = [];
-  const exhaustedKeys: typeof allKeys = [];
-
-  for (const keyInfo of allKeys) {
-    const state = keyStateMap.get(keyInfo.keyName);
-    
-    if (!state) {
-      // Key has no state record - never exhausted, highest priority
-      neverExhaustedKeys.push(keyInfo);
-    } else if (!state.exhausted) {
-      // Key is not exhausted - never exhausted, highest priority
-      neverExhaustedKeys.push(keyInfo);
-    } else if (state.retryAfter && new Date(state.retryAfter) <= now) {
-      // Key was exhausted but retry time has passed - reset it and use as medium priority
-      await prisma.geminiApiKeyState.update({
-        where: { keyName: keyInfo.keyName },
-        data: {
-          exhausted: false,
-          exhaustedAt: null,
-          retryAfter: null,
-          lastError: null,
-          lastErrorStatus: null,
-        },
-      });
-      resetKeys.push(keyInfo);
-    } else {
-      // Key is still exhausted - lowest priority
-      exhaustedKeys.push(keyInfo);
-    }
-  }
-
-  // Return: never exhausted first, then reset keys, then still exhausted
-  return [...neverExhaustedKeys, ...resetKeys, ...exhaustedKeys];
-}
-
-/**
- * Mark an API key as exhausted in the database
- */
-async function markKeyAsExhausted(
-  keyName: string,
-  error: any,
-  retryDelaySeconds?: number
-): Promise<void> {
-  const now = new Date();
-  const retryAfter = retryDelaySeconds
-    ? new Date(now.getTime() + retryDelaySeconds * 1000)
-    : new Date(now.getTime() + 24 * 60 * 60 * 1000); // Default: 24 hours
-
-  await prisma.geminiApiKeyState.upsert({
-    where: { keyName },
-    create: {
-      keyName,
-      exhausted: true,
-      exhaustedAt: now,
-      retryAfter,
-      lastError: error?.message || "Rate limit exceeded",
-      lastErrorStatus: error?.status || 429,
-    },
-    update: {
-      exhausted: true,
-      exhaustedAt: now,
-      retryAfter,
-      lastError: error?.message || "Rate limit exceeded",
-      lastErrorStatus: error?.status || 429,
-    },
-  });
-
-  logger.log(`🔴 Marked ${keyName} as exhausted. Retry after: ${retryAfter.toISOString()}`);
-}
-
-/**
- * Mark an API key as successful (reset exhausted state if needed)
- */
-async function markKeyAsSuccessful(keyName: string): Promise<void> {
-  const state = await prisma.geminiApiKeyState.findUnique({
-    where: { keyName },
-  });
-
-  if (state && state.exhausted) {
-    // Reset exhausted state after successful call
-    await prisma.geminiApiKeyState.update({
-      where: { keyName },
-      data: {
-        exhausted: false,
-        exhaustedAt: null,
-        retryAfter: null,
-        successCount: { increment: 1 },
-      },
-    });
-    logger.log(`🟢 Reset ${keyName} - successful call after exhaustion`);
-  } else if (state) {
-    // Just increment success count
-    await prisma.geminiApiKeyState.update({
-      where: { keyName },
-      data: {
-        successCount: { increment: 1 },
-      },
-    });
-  } else {
-    // Create new state record
-    await prisma.geminiApiKeyState.create({
-      data: {
-        keyName,
-        exhausted: false,
-        successCount: 1,
-      },
-    });
-  }
-}
-
 export async function generateBlogFromArticle(
   articleTitle: string,
   articleContent: string,
   angles: string[]
 ): Promise<GeneratedBlog | null> {
   try {
-    // Get prioritized API keys (non-exhausted first)
-    const prioritizedKeys = await getPrioritizedApiKeys();
-
-    if (prioritizedKeys.length === 0) {
-      logger.error("No GEMINI_API_KEY configured");
-      throw new Error("GEMINI_API_KEY is not configured. Please check environment variables.");
-    }
-
-    let lastError: any = null;
-    
-    for (const keyInfo of prioritizedKeys) {
-    const apiKey = keyInfo.key;
-    const keyName = keyInfo.keyName;
-    const keyIndex = keyInfo.keyIndex;
-    
-    try {
-      logger.log(`🔑 Using ${keyName} (key ${keyIndex + 1}/${prioritizedKeys.length})`);
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: "models/gemini-2.0-flash-001" });
-
     // Format angles for the prompt
     const anglesFormatted = angles.map(angle => `- ${angle}`).join('\n');
 
@@ -855,83 +696,7 @@ ADDITIONAL RULES:
       const promptLength = prompt.length;
       logger.log(`📝 Generating blog - Prompt length: ${promptLength} chars, Article title: ${articleTitle.substring(0, 50)}...`);
 
-      let result;
-      let response;
-      let responseText;
-      
-      try {
-        result = await model.generateContent(prompt);
-        response = await result.response;
-        responseText = response.text().trim();
-        
-        logger.log(`✅ API response received - Response length: ${responseText.length} chars`);
-        
-        // Mark key as successful
-        await markKeyAsSuccessful(keyName);
-      } catch (apiError: any) {
-        const apiErrorDetails = {
-          message: apiError?.message || "Unknown API error",
-          status: apiError?.status || apiError?.response?.status || "N/A",
-          statusText: apiError?.statusText || apiError?.response?.statusText || "N/A",
-          code: apiError?.code || "N/A",
-          cause: apiError?.cause || "N/A",
-          promptLength,
-          articleTitle: articleTitle.substring(0, 100),
-          keyName,
-          keyIndex: keyIndex + 1,
-        };
-        
-        logger.warn(`⚠️  ${keyName} failed:`, apiErrorDetails);
-        
-        // If rate limited (429) or service unavailable (503), mark as exhausted and try next key
-        if (apiError?.status === 429 || apiError?.response?.status === 429) {
-          logger.log(`⏭️  Rate limit on ${keyName}, trying next key...`);
-          
-          // Extract retry delay from error if available
-          let retryDelaySeconds: number | undefined;
-          try {
-            const errorMessage = apiError?.message || "";
-            const retryMatch = errorMessage.match(/Please retry in ([\d.]+)s/);
-            if (retryMatch) {
-              retryDelaySeconds = Math.ceil(parseFloat(retryMatch[1])) + 60; // Add 60s buffer
-            }
-          } catch (e) {
-            // Ignore parsing errors
-          }
-          
-          await markKeyAsExhausted(keyName, apiError, retryDelaySeconds);
-          lastError = apiError;
-          continue; // Try next key
-        } else if (apiError?.status === 503 || apiError?.response?.status === 503) {
-          logger.log(`⏭️  Service unavailable on ${keyName}, trying next key...`);
-          
-          // Mark as exhausted for 1 hour for service unavailable
-          await markKeyAsExhausted(keyName, apiError, 3600);
-          lastError = apiError;
-          continue; // Try next key
-        } else {
-          // For other errors (400, 401, etc.), throw immediately
-          logger.error(`❌ ${keyName} failed with non-retryable error:`, apiErrorDetails);
-          if (apiError?.status === 400 || apiError?.response?.status === 400) {
-            throw new Error(`Bad request. Check prompt length (${promptLength} chars) or content. Status: 400`);
-          } else if (apiError?.status === 401 || apiError?.response?.status === 401) {
-            throw new Error(`Unauthorized. Check API key configuration. Status: 401`);
-          } else {
-            throw new Error(`API error: ${apiErrorDetails.message}. Status: ${apiErrorDetails.status}`);
-          }
-        }
-      }
-      
-      // Check if response is empty
-      if (!responseText || responseText.trim().length === 0) {
-        logger.error("❌ API returned empty response", {
-          responseLength: responseText?.length || 0,
-          promptLength,
-          articleTitle: articleTitle.substring(0, 100),
-          keyName,
-        });
-        throw new Error("API returned empty response. This may indicate a content filtering issue or API error.");
-      }
+    const responseText = await generateOpenAIText(prompt, BLOG_OUTPUT_SCHEMA);
 
     // Try to extract JSON from the response
     let parsedResponse;
@@ -993,28 +758,7 @@ ADDITIONAL RULES:
         content,
         tags,
       };
-    } catch (parseError) {
-      // JSON parsing errors - don't retry with different key, this is a response format issue
-      logger.error(`❌ JSON parsing failed on ${keyName}:`, parseError);
-      throw parseError;
-    }
-  }
-  
-  // If we get here, all keys failed with rate limits
-  if (lastError) {
-    const errorMessage = lastError?.status === 429 
-      ? `All API keys rate limited. Please try again later. Last error: Rate limit exceeded (429)`
-      : `All API keys failed. Last error: ${lastError?.message || "Unknown error"}`;
-    logger.error("❌ All API keys exhausted:", {
-      keysTried: prioritizedKeys.length,
-      lastError: lastError?.message,
-      lastStatus: lastError?.status,
-    });
-    throw new Error(errorMessage);
-  }
-  
-  throw new Error("No API keys available");
-} catch (error) {
+  } catch (error) {
     const errorDetails = {
       message: error instanceof Error ? error.message : "Unknown error",
       type: error instanceof Error ? error.constructor.name : "Unknown",

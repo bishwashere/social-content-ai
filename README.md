@@ -2,13 +2,13 @@
 
 NextPost AI helps creators and small businesses plan social media content, draft posts with AI, schedule them across Facebook, Instagram, LinkedIn, X, Threads, Reddit, and TikTok, and see how the posts perform.
 
-It is a full product: user accounts, campaign planning, a library of post ideas and templates, analytics, and subscription billing. The front end is a Next.js web app; the back end uses a MongoDB database through Prisma, Gemini for the AI features, and Stripe for payments. The technical documentation follows below.
+It is a full product: user accounts, campaign planning, a library of post ideas and templates, analytics, and subscription billing. The front end is a Next.js web app; the back end uses a MongoDB database through Prisma, OpenAI for the AI features, and Stripe for payments. The technical documentation follows below.
 
 ---
 
 # social-content-ai
 
-The primary web application for **NextPost AI** — an AI-powered social media content platform. Built with Next.js 14 (App Router), it lets users plan multi-day content campaigns, generate platform-specific posts with Google Gemini AI, schedule and auto-publish to seven social networks, and analyze post performance.
+The primary web application for **NextPost AI** — an AI-powered social media content platform. Built with Next.js 14 (App Router), it lets users plan multi-day content campaigns, generate platform-specific posts with OpenAI, schedule and auto-publish to seven social networks, and analyze post performance.
 
 Extended documentation lives in [`ai-docs/`](./ai-docs/), grouped by architecture, features, and decisions.
 
@@ -17,9 +17,9 @@ Extended documentation lives in [`ai-docs/`](./ai-docs/), grouped by architectur
 ## Features
 
 ### Content Creation & Campaigns
-- **AI Campaign Planner** — Define a goal, target audience, start date, and platform list; Gemini generates a full multi-day content plan with one post per platform per day.
+- **AI Campaign Planner** — Define a goal, target audience, start date, and platform list; OpenAI generates a full multi-day content plan with one post per platform per day.
 - **Campaign Chat** — Day-by-day AI chat interface that generates tailored post copy, refines drafts, and persists all versions.
-- **Blog/News Auto-Post** — 4-step pipeline that fetches a relevant article from Reddit or HackerNews, uses Gemini to transform it into platform copy, optionally sends it to a webhook, then publishes automatically.
+- **Blog/News Auto-Post** — 4-step pipeline that fetches a relevant article from Reddit or HackerNews, uses OpenAI to transform it into platform copy, optionally sends it to a webhook, then publishes automatically.
 - **Quick Generate / Project Chat** — Free-form AI chat attached to a project for one-off post creation outside of campaigns.
 - **Templates Library** — Curated and community post templates categorized as TIP, CASE_STUDY, STORY, HOW_TO, QUESTION, OPINION, LIST, BEHIND_THE_SCENES, HUMOR with `{{placeholder}}` substitution.
 - **Ideas CMS** — Editorial idea system backed by MDX content; ideas have slugs, tags, thumbnails, and draft/published status.
@@ -37,7 +37,7 @@ Extended documentation lives in [`ai-docs/`](./ai-docs/), grouped by architectur
 ### Brand Intelligence
 - **Brand Discovery** — Structured intake form that captures product features, testimonials, competitive differentiators, and buyer questions; used to ground AI-generated content.
 - **Persona Discovery** — AI generates detailed buyer personas (demographics, psychographics, goals, pain points, messaging angles) from product and customer input.
-- **Ad Creative Generator** — Generates ad copy (headline, primary text, image description) for multiple angles and creates an image via Gemini, stored in Cloudflare R2.
+- **Ad Creative Generator** — Generates ad copy (headline, primary text, image description) for multiple angles and creates an image via OpenAI, stored in Cloudflare R2.
 
 ### Video
 - **Video Upload & Maker** — Upload MP4 files to Cloudflare R2; a quick video maker creates short clips tied to campaign days.
@@ -66,7 +66,7 @@ Extended documentation lives in [`ai-docs/`](./ai-docs/), grouped by architectur
 | Auth | NextAuth v5 beta (`@auth/prisma-adapter`) |
 | Database | MongoDB Atlas via Prisma 6 |
 | ORM | Prisma (`prisma-client-js`) |
-| AI | Google Gemini (`@google/generative-ai`) |
+| AI | OpenAI Responses API (`OPENAI_API_KEY`, default `gpt-4o-mini`) |
 | Media storage | Cloudflare R2 (accessed via `@aws-sdk/client-s3` S3-compatible API) |
 | Payments | Stripe |
 | Email | Nodemailer + `@react-email/components` |
@@ -115,7 +115,7 @@ social-content-ai/
 │   │   ├── auth.ts             # NextAuth config
 │   │   ├── prisma.ts           # Prisma client singleton
 │   │   ├── s3.ts               # Cloudflare R2 / S3 client
-│   │   ├── ai.ts               # Gemini AI helpers
+│   │   ├── ai.ts               # OpenAI content helpers
 │   │   ├── stripe.ts           # Stripe client
 │   │   ├── mail.ts             # Nodemailer setup
 │   │   └── prompt.ts           # Prompt construction utilities
@@ -163,7 +163,7 @@ All routes live under `src/app/api/`.
 | Route | Description |
 |-------|-------------|
 | `POST /api/blog/step-1-fetch-article` | Fetch article from Reddit/HackerNews |
-| `POST /api/blog/step-2-generate` | Generate platform copy with Gemini |
+| `POST /api/blog/step-2-generate` | Generate platform copy with OpenAI |
 | `POST /api/blog/step-3-send-webhook` | Send to optional campaign webhook |
 | `POST /api/blog/step-4-finalize` | Mark post ready and update campaign |
 | `GET /api/blog/session` | Retrieve Blog/News session state |
@@ -174,7 +174,7 @@ All routes live under `src/app/api/`.
 |-------|-------------|
 | `GET/POST /api/brand-discovery` | Brand discovery intake and retrieval |
 | `GET/POST /api/ad-creative` | Ad creative generation and image creation |
-| `GET/POST /api/ad-creative/generate-image` | Gemini image generation for ad creatives |
+| `GET/POST /api/ad-creative/generate-image` | OpenAI image generation for ad creatives |
 | `GET/POST /api/persona-discovery` | Persona discovery intake and results |
 | `GET/POST /api/templates` | Template library CRUD |
 | `GET /api/trending` | Trending topics from Reddit/HackerNews |
@@ -261,10 +261,8 @@ TWITTER_CLIENT_SECRET=<Twitter/X Client Secret (OAuth 2.0)>
 
 ### AI
 ```env
-GEMINI_API_KEY=<Google Gemini API key>
-GEMINI_API_KEY_1=<Second Gemini key for rotation (optional)>
-GEMINI_API_KEY_2=<Third Gemini key for rotation (optional)>
-OPENAI_API_KEY=<OpenAI key (used for certain features)>
+OPENAI_API_KEY=<Same OpenAI key used for images, text and transcription>
+OPENAI_MODEL=gpt-4o-mini # Optional override for migrated text features
 ```
 
 ### Media Storage (Cloudflare R2 — S3-compatible)
@@ -357,7 +355,7 @@ The Prisma schema (`prisma/schema.prisma`) targets MongoDB. All models use `@db.
 |-------|-----------|-----------|
 | `Template` | `templates` | `title`, `category` (enum), `content` (with `{{placeholders}}`), `impressions` |
 | `Idea` | `ideas` | `slug`, `title`, `summary`, `content` (MDX), `tags[]`, `status` (draft/published), `publishedAt` |
-| `GeminiApiKeyState` | `gemini-api-key-states` | `keyName`, `exhausted`, `retryAfter` — enables transparent key rotation |
+| `GeminiApiKeyState` | `gemini-api-key-states` | Legacy Gemini state; no longer read by active generation |
 
 ### Engagement & growth models
 
@@ -416,4 +414,36 @@ pnpm generate:ideas-admin
 
 # Test Facebook API integration
 pnpm test:facebook
+```
+
+## OpenAI migration and safe cron restart
+
+The web application and `python-app` blog worker now share `OPENAI_API_KEY`,
+which is the same environment variable already used by image generation.
+`OPENAI_MODEL` optionally overrides the text model (default `gpt-4o-mini`).
+Set the key in the web deployment environment and in the worker host's root
+`.env`/service environment. The LinkedIn template generator in the separate
+`nextpostai-pulse-service` repository also needs these variables.
+
+Migrated: campaign/quick post generation, chat titles, project summaries,
+Ideas admin generation, automated blog generation, dashboard tool chat,
+analytics campaign suggestions, and the separate LinkedIn template generator.
+Existing OpenAI image, rewrite, brand/persona, and audio integrations retain
+their own models and use the same key. No active generation reads the legacy
+`gemini-api-key-states` collection; no database repair is required for that
+old timestamp error after deploying both updated services.
+
+Before restoring jobs, deploy both the web app and Python worker. Every user
+and project is subject to the same cutoff: only due posts from today or
+yesterday in `America/New_York` may run, including blog step retries and
+Threads completion. Older records remain for inspection, without replay or
+deletion. This does not automatically reset failed posts.
+
+Validation:
+
+```bash
+node scripts/test-post-processing-window.cjs
+node scripts/test-openai.cjs
+python3 -B -m unittest discover -s python-app -p 'test_*window.py'
+python3 -B -m unittest discover -s python-app -p test_openai_client.py
 ```

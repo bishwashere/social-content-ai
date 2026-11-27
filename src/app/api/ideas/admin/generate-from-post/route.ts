@@ -3,8 +3,9 @@ import { applyMiddleware } from "@/middlewares/apply-middleware";
 import { validateIdeasAdminAuth } from "@/middlewares/validate-ideas-admin-auth";
 import catchApiAsyncError from "@/lib/catch-api-async-error";
 import { sendNextResponse } from "@/lib/send-next-response";
-import { AI } from "@/lib/ai";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { generateOpenAIText, BLOG_OUTPUT_SCHEMA } from "@/lib/openai";
+
+export const maxDuration = 60;
 
 /**
  * POST /api/ideas/admin/generate-from-post
@@ -24,16 +25,6 @@ export const POST = applyMiddleware(
     }
 
     try {
-      const apiKey = process.env.GEMINI_API_KEY || "";
-      if (!apiKey) {
-        throw new Error("Gemini API key is not configured");
-      }
-
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({
-        model: "models/gemini-2.0-flash-001",
-      });
-
       const prompt = `You are a content creator assistant. Based on the following post content, generate a blog article idea.
 
 
@@ -78,8 +69,7 @@ Requirements:
 
 - Avoid stray backticks or unescaped characters that break JSON.`;
 
-      const result = await model.generateContent(prompt);
-      const responseText = result.response.text().trim();
+      const responseText = await generateOpenAIText(prompt, BLOG_OUTPUT_SCHEMA);
 
       // Try to extract JSON from the response
       let parsedResponse;

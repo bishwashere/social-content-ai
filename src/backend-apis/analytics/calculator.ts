@@ -471,10 +471,7 @@ async function generateCampaignSuggestions(
   project: any,
   insights: { bestTime: number | null; topPlatforms: string[]; engagementTrend: string }
 ) {
-  // Import GoogleGenerativeAI
-  const { GoogleGenerativeAI } = await import("@google/generative-ai");
-  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
-  const model = genAI.getGenerativeModel({ model: "models/gemini-2.0-flash-001" });
+  const { generateOpenAIText } = await import("@/lib/openai");
 
   const promptText = `Based on the following project and performance data, suggest 3 NEW creative campaign ideas:
 
@@ -508,8 +505,7 @@ Format as JSON array with structure:
 ]`;
 
   try {
-    const result = await model.generateContent(promptText);
-    const response = result.response.text();
+    const response = await generateOpenAIText(promptText);
     
     // Try to parse JSON from response
     let suggestions = [];

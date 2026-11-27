@@ -1,3 +1,4 @@
+import { isPostWithinProcessingWindow } from "@/lib/post-processing-window";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/utils/logger";
@@ -5,7 +6,7 @@ import { sendBlogToWebhook } from "@/backend-apis/campaign-planner/blog-news";
 import { getServerBaseUrl } from "@/lib/server-base-url";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Step 3: Send Webhook
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
         status: true,
         meta: true,
         projectId: true,
+        date: true,
       },
     });
     const fetchPostDuration = Date.now() - fetchPostStartTime;
@@ -62,6 +64,17 @@ export async function POST(request: NextRequest) {
         { success: false, error: "Post not found" },
         { status: 404 }
       );
+    }
+
+    // Enforce the same global cutoff for direct requests and chained retries.
+    if (!isPostWithinProcessingWindow(post.date)) {
+      return NextResponse.json({
+        success: false,
+        skipped: true,
+        reason: "outside_processing_window",
+        message: "Only due posts scheduled today or yesterday (America/New_York) may be processed",
+        postId,
+      });
     }
 
     // 2. IDEMPOTENCY CHECK: If already completed, return success

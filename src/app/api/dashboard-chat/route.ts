@@ -1,9 +1,4 @@
-import {
-  GoogleGenerativeAI,
-  SchemaType,
-  type FunctionDeclaration,
-  type Part,
-} from "@google/generative-ai";
+import { createOpenAIResponse, getOpenAIText, type OpenAIFunctionTool } from "@/lib/openai";
 import { prisma } from "@/lib/prisma";
 import catchApiAsyncError from "@/lib/catch-api-async-error";
 import { sendNextResponse } from "@/lib/send-next-response";
@@ -12,36 +7,35 @@ import { validateUserAuth } from "@/middlewares/validate-auth";
 import { startOfDay, subDays } from "date-fns";
 
 export const dynamic = "force-dynamic";
-
-const API_KEYS = [
-  process.env.GEMINI_API_KEY || "",
-  process.env.GEMINI_API_KEY_1 || "",
-  process.env.GEMINI_API_KEY_2 || "",
-];
+export const maxDuration = 60;
 
 // ---------------------------------------------------------------------------
-// Tool declarations – Gemini can call these when it needs user-specific data
+// Tool declarations – OpenAI can call these when it needs user-specific data
 // ---------------------------------------------------------------------------
 
-const toolDeclarations: FunctionDeclaration[] = [
+const toolDeclarations: OpenAIFunctionTool[] = [
   {
+    type: "function",
+    strict: false,
     name: "get_projects_overview",
     description:
       "Returns a summary of ALL the user's projects including name, description, pulse score, total posts and engagement rate. Use this when the user asks which project is doing well, wants a general overview, or asks about their projects.",
     parameters: {
-      type: SchemaType.OBJECT,
+      type: "object",
       properties: {},
     },
   },
   {
+    type: "function",
+    strict: false,
     name: "get_project_detailed_stats",
     description:
       "Returns detailed stats for a specific project: posts in last 30 days, impressions, likes, comments, engagement trend, posting streak, gap days, and consistency analysis. Use this when the user asks for details about a specific project.",
     parameters: {
-      type: SchemaType.OBJECT,
+      type: "object",
       properties: {
         project_name: {
-          type: SchemaType.STRING,
+          type: "string",
           description: "The name of the project to get stats for",
         },
       },
@@ -49,29 +43,35 @@ const toolDeclarations: FunctionDeclaration[] = [
     },
   },
   {
+    type: "function",
+    strict: false,
     name: "get_activity_scores",
     description:
       "Returns a ranked list of all user's projects sorted by activity score (based on recent posts, impressions, likes, and comments). Use this when the user wants to compare projects or know which is most/least active.",
     parameters: {
-      type: SchemaType.OBJECT,
+      type: "object",
       properties: {},
     },
   },
   {
+    type: "function",
+    strict: false,
     name: "get_recent_activity",
     description:
       "Returns the most recent activities across all the user's projects: recent posts, failed scheduled posts, drafts ready for approval, and completed videos. Use this when the user asks what happened recently or what needs attention.",
     parameters: {
-      type: SchemaType.OBJECT,
+      type: "object",
       properties: {},
     },
   },
   {
+    type: "function",
+    strict: false,
     name: "get_pending_tasks",
     description:
       "Returns tasks that need the user's attention today: failed posts, campaigns needing content, campaigns ending soon, and projects that need a scheduled post. Use this when the user asks what they should do today or what needs action.",
     parameters: {
-      type: SchemaType.OBJECT,
+      type: "object",
       properties: {},
     },
   },
@@ -661,91 +661,48 @@ export const POST = applyMiddleware(
       });
     }
 
-    // Build conversation history
-    const conversationParts: {
-      role: "user" | "model" | "function";
-      parts: Part[];
-    }[] = [];
-
-    if (history && Array.isArray(history)) {
+    const input: Array<Record<string, unknown>> = [
+      { role: "developer", content: await buildSystemPrompt(userId) },
+    ];
+    if (Array.isArray(history)) {
       for (const msg of history) {
-        conversationParts.push({
-          role: msg.role === "assistant" ? "model" : "user",
-          parts: [{ text: msg.content }],
-        });
-      }
-    }
-
-    // Build system prompt with lightweight project context
-    const systemPrompt = await buildSystemPrompt(userId);
-
-    // Try each API key
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < API_KEYS.length; attempt++) {
-      const key = API_KEYS[attempt];
-      if (!key) continue;
-
-      try {
-        const genAI = new GoogleGenerativeAI(key);
-        const model = genAI.getGenerativeModel({
-          model: "models/gemini-2.0-flash-001",
-          systemInstruction: systemPrompt,
-          tools: [{ functionDeclarations: toolDeclarations }],
-        });
-
-        const chat = model.startChat({ history: conversationParts });
-
-        // Send the user's message
-        let result = await chat.sendMessage(message);
-        let response = result.response;
-
-        // Handle function call loop (the model may call multiple tools)
-        let loopCount = 0;
-        const MAX_LOOPS = 5;
-
-        while (loopCount < MAX_LOOPS) {
-          const functionCalls = response.functionCalls();
-          if (!functionCalls || functionCalls.length === 0) break;
-
-          // Execute all function calls
-          const functionResponses: Part[] = [];
-          for (const fc of functionCalls) {
-            const fnResult = await executeFunctionCall(
-              fc.name,
-              (fc.args as Record<string, string>) || {},
-              userId // ALWAYS the authenticated user, never overridden
-            );
-            functionResponses.push({
-              functionResponse: {
-                name: fc.name,
-                response: { result: fnResult },
-              },
-            });
-          }
-
-          // Send function results back to the model
-          result = await chat.sendMessage(functionResponses);
-          response = result.response;
-          loopCount++;
+        if (typeof msg?.content === "string" && ["user", "assistant"].includes(msg.role)) {
+          input.push({ role: msg.role, content: msg.content });
         }
-
-        const responseText = response.text();
-
-        return sendNextResponse({
-          status: 200,
-          message: "Response generated",
-          data: { reply: responseText },
-        });
-      } catch (error) {
-        console.warn(`Dashboard chat attempt ${attempt + 1} failed:`, error);
-        lastError = error;
       }
     }
+    input.push({ role: "user", content: message });
 
-    console.error("All API keys failed for dashboard chat:", lastError);
-    return sendNextResponse({
-      status: 500,
-      message: "Failed to generate response. Please try again.",
-    });
+    try {
+      const deadline = Date.now() + 50000;
+      for (let turn = 0; turn <= 5; turn++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error("Dashboard chat timed out");
+        const response = await createOpenAIResponse({
+          input, tools: toolDeclarations, maxOutputTokens: 2000,
+          timeoutMs: Math.min(45000, remaining),
+        });
+        const calls = response.output.filter(item => item.type === "function_call");
+        if (calls.length === 0) {
+          return sendNextResponse({
+            status: 200, message: "Response generated", data: { reply: getOpenAIText(response) },
+          });
+        }
+        if (turn === 5) throw new Error("Dashboard chat exceeded its tool-call limit");
+        input.push(...response.output);
+        for (const call of calls) {
+          if (!call.name || !call.call_id || !toolDeclarations.some(tool => tool.name === call.name)) {
+            throw new Error("OpenAI returned an invalid function call");
+          }
+          const args = JSON.parse(call.arguments || "{}");
+          const result = await executeFunctionCall(call.name, args, userId);
+          input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ result }) });
+        }
+      }
+      throw new Error("No dashboard response generated");
+    } catch (error) {
+      console.error("OpenAI dashboard chat failed:", error);
+      return sendNextResponse({ status: 500, message: "Failed to generate response. Please try again." });
+    }
   })
 );

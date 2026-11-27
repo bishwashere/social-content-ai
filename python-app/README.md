@@ -5,9 +5,28 @@ This Python application handles **Step 1** (Fetch Article) and **Step 2** (Gener
 ## Overview
 
 - **Step 1**: Fetches articles from Reddit/HackerNews via Olive Drift API
-- **Step 2**: Generates blog content using Google Gemini AI
+- **Step 2**: Generates blog content using OpenAI
 
 The Next.js application handles Steps 3 & 4 (webhook and platform posts).
+
+## Global processing cutoff
+
+For every project and user, automatic processing is limited to posts scheduled
+from yesterday at midnight in `America/New_York` through the current time.
+Older pending, processing, and failed records are left untouched; they are not
+replayed when a worker or cron is restored. Future posts wait until due.
+
+This policy is enforced by the Next.js `/api/post` query, all four blog-step
+endpoints, and the Python worker's selection, direct processing, and atomic
+claims. Deploy both the web application and the Python worker before restoring
+jobs. It does not automatically retry failed records or repair AI/provider errors.
+
+Regression checks (from the repository root):
+
+```bash
+node scripts/test-post-processing-window.cjs
+python3 -B -m unittest discover -s python-app -p test_post_processing_window.py
+```
 
 ## State Machine
 
@@ -52,10 +71,9 @@ Add these variables to your root `.env` file:
 # Database
 DATABASE_URL=mongodb://localhost:27017/your-database
 
-# Gemini AI (for Step 2 - Blog Generation)
-GEMINI_API_KEY=your-key-here
-GEMINI_API_KEY_1=backup-key-1
-GEMINI_API_KEY_2=backup-key-2
+# OpenAI (same key used by image generation)
+OPENAI_API_KEY=your-key-here
+OPENAI_MODEL=gpt-4o-mini
 
 # Olive Drift API (for Step 1 - Article Fetching) - Match Next.js env var names exactly
 OLIVEDRIFT_API_KEY=your-key-here

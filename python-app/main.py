@@ -15,15 +15,15 @@ import logging
 import argparse
 import random
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional, Dict, Any, List
 from dotenv import load_dotenv
 import pymongo
 from pymongo import MongoClient
 from bson import ObjectId
 import requests
-import google.generativeai as genai
-from dateutil import parser as date_parser
+from openai_client import generate_openai_text, BLOG_OUTPUT_SCHEMA
+from post_processing_window import post_processing_window, is_post_within_processing_window
 
 # Load environment variables
 load_dotenv()
@@ -47,12 +47,7 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 DATABASE_URL = os.getenv("DATABASE_URL")
-GEMINI_API_KEYS = [
-    os.getenv("GEMINI_API_KEY"),
-    os.getenv("GEMINI_API_KEY_1"),
-    os.getenv("GEMINI_API_KEY_2"),
-]
-GEMINI_API_KEYS = [key for key in GEMINI_API_KEYS if key]  # Filter None values
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 OLIVEDRIFT_API_KEY = os.getenv("OLIVEDRIFT_API_KEY")  # Match Next.js env var name
 OLIVEDRIFT_BASE_URL = os.getenv("OLIVEDRIFT_BASE_URL")  # Match Next.js env var name
 MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
@@ -86,7 +81,6 @@ class Database:
         self.scheduled_posts = self.db["scheduled-posts"]  # From Prisma @@map
         self.campaign_chats = self.db["CampaignChat"]  # CampaignChat collection (no @@map, Prisma uses PascalCase: CampaignChat)
         self.campaign_planners = self.db["campaign-planners"]  # From Prisma @@map
-        self.gemini_key_states = self.db["gemini-api-key-states"]  # For tracking exhausted API keys
         logger.info(f"Connected to database: {db_name}")
     
     def find_pending_posts(self) -> List[Dict[str, Any]]:
@@ -98,11 +92,9 @@ class Database:
         - meta.type = "blog-news"
         - Needs Step 1: (step1Completed != true AND step1InProgress != true)
         - OR Needs Step 2: (step1Completed == true AND step2Completed != true AND step2InProgress != true)
-        - date <= now (scheduled time has passed)
+        - yesterday midnight (America/New_York) <= date <= now
         - No terminal error state
         """
-        now = datetime.utcnow()
-        
         query = {
             "platform": "webhook",
             "meta.type": "blog-news",
@@ -163,7 +155,7 @@ class Database:
                     ]
                 }
             ],
-            "date": {"$lte": now},
+            "date": post_processing_window(),
         }
         
         posts = list(self.scheduled_posts.find(query))
@@ -178,6 +170,7 @@ class Database:
         result = self.scheduled_posts.update_one(
             {
                 "_id": post_id,
+                "date": post_processing_window(),
                 "$and": [
                     {
                         "$or": [
@@ -212,6 +205,7 @@ class Database:
         result = self.scheduled_posts.update_one(
             {
                 "_id": post_id,
+                "date": post_processing_window(),
                 "meta.step1Completed": True,
                 "$and": [
                     {
@@ -393,35 +387,6 @@ class Database:
             {"$set": update_data}
         )
     
-    def mark_key_as_exhausted(self, key_name: str, error_message: str, retry_delay_seconds: int):
-        """
-        Mark a Gemini API key as exhausted in the database.
-        Matches the Next.js implementation.
-        """
-        try:
-            now = datetime.utcnow()
-            retry_after = now + timedelta(seconds=retry_delay_seconds)
-            
-            self.gemini_key_states.update_one(
-                {"keyName": key_name},
-                {
-                    "$set": {
-                        "keyName": key_name,
-                        "exhausted": True,
-                        "exhaustedAt": now,
-                        "retryAfter": retry_after,
-                        "lastError": error_message[:500] if len(error_message) > 500 else error_message,  # Limit error message length
-                        "lastErrorStatus": 429,  # Rate limit status
-                        "updatedAt": now
-                    }
-                },
-                upsert=True  # Create if doesn't exist
-            )
-            
-            logger.info(f"🔴 Marked {key_name} as exhausted. Retry after: {retry_after.isoformat()}")
-        except Exception as e:
-            logger.warning(f"Failed to mark key {key_name} as exhausted in database: {e}")
-
 
 def shuffle_array(array: List[Any]) -> List[Any]:
     """
@@ -777,120 +742,21 @@ class ArticleFetcher:
 
 
 class BlogGenerator:
-    """Generates blog content using Google Gemini AI"""
-    
-    def __init__(self, api_keys: List[str], test_mode: bool = False, db: Optional[Database] = None):
-        self.api_keys = api_keys
-        self.current_key_index = 0
+    """Generates blog content with OpenAI; no Gemini key-state dependency."""
+
+    def __init__(self, test_mode=False):
         self.test_mode = test_mode
-        self.db = db  # Store database reference for marking exhausted keys
-    
-    def get_prioritized_api_keys(self) -> List[Dict[str, Any]]:
-        """
-        Get API keys prioritized by exhaustion status.
-        Returns list of {key, keyName, keyIndex} dicts in priority order:
-        1. Never exhausted (highest priority)
-        2. Exhausted but retry time passed (medium priority - will be reset)
-        3. Still exhausted (lowest priority - will be skipped)
-        """
-        if not self.db:
-            # If no db, return all keys in order
-            return [
-                {
-                    "key": key,
-                    "keyName": f"GEMINI_API_KEY_{i}" if i > 0 else "GEMINI_API_KEY",
-                    "keyIndex": i
-                }
-                for i, key in enumerate(self.api_keys) if key
-            ]
-        
-        now = datetime.utcnow()
-        all_keys = [
-            {
-                "key": key,
-                "keyName": f"GEMINI_API_KEY_{i}" if i > 0 else "GEMINI_API_KEY",
-                "keyIndex": i
-            }
-            for i, key in enumerate(self.api_keys) if key
-        ]
-        
-        # Get key states from database
-        key_states = {}
-        for key_info in all_keys:
-            state = self.db.gemini_key_states.find_one({"keyName": key_info["keyName"]})
-            if state:
-                key_states[key_info["keyName"]] = state
-        
-        # Separate keys into three categories
-        never_exhausted_keys = []
-        reset_keys = []
-        exhausted_keys = []
-        
-        for key_info in all_keys:
-            state = key_states.get(key_info["keyName"])
-            
-            if not state:
-                # Key has no state record - never exhausted, highest priority
-                never_exhausted_keys.append(key_info)
-            elif not state.get("exhausted"):
-                # Key is not exhausted - never exhausted, highest priority
-                never_exhausted_keys.append(key_info)
-            else:
-                # Key is exhausted - check if retry time has passed
-                retry_after = state.get("retryAfter")
-                if retry_after:
-                    try:
-                        retry_after_dt = date_parser.parse(retry_after) if isinstance(retry_after, str) else retry_after
-                        if retry_after_dt <= now:
-                            # Retry time has passed - reset it and use as medium priority
-                            self.db.gemini_key_states.update_one(
-                                {"keyName": key_info["keyName"]},
-                                {
-                                    "$set": {
-                                        "exhausted": False,
-                                        "exhaustedAt": None,
-                                        "retryAfter": None,
-                                        "lastError": None,
-                                        "lastErrorStatus": None,
-                                        "updatedAt": now
-                                    }
-                                }
-                            )
-                            logger.info(f"🟢 Reset {key_info['keyName']} - retry time passed")
-                            reset_keys.append(key_info)
-                        else:
-                            # Still exhausted - lowest priority
-                            exhausted_keys.append(key_info)
-                    except Exception as e:
-                        logger.warning(f"Error parsing retryAfter for {key_info['keyName']}: {e}")
-                        exhausted_keys.append(key_info)
-                else:
-                    # Exhausted but no retry time - treat as still exhausted
-                    exhausted_keys.append(key_info)
-        
-        # Return: never exhausted first, then reset keys, then still exhausted
-        return never_exhausted_keys + reset_keys + exhausted_keys
-    
-    def get_api_key(self) -> Optional[str]:
-        """Get current API key (supports rotation)"""
-        if not self.api_keys:
-            return None
-        return self.api_keys[self.current_key_index % len(self.api_keys)]
-    
+
     def generate_blog_from_article(
         self,
         article_title: str,
         article_content: str,
-        angles: List[str],
-        tried_key_indices: Optional[List[int]] = None
+        angles: List[str]
     ) -> Dict[str, Any]:
         """
-        Generate blog from article using Gemini AI.
+        Generate blog from article using OpenAI.
         Returns blog dict with title, content, tags.
         """
-        if tried_key_indices is None:
-            tried_key_indices = []
-        
         if self.test_mode:
             # Mock blog generation for testing
             logger.info("TEST_MODE: Using mock blog generation")
@@ -915,30 +781,6 @@ This concludes the test blog post.
 """,
                 "tags": ["test", "ai", "technology"] + angles[:2] if angles else ["test"]
             }
-        
-        # Get prioritized API keys (skips exhausted keys that haven't passed retry time)
-        prioritized_keys = self.get_prioritized_api_keys()
-        
-        # Filter out keys we've already tried
-        available_keys = [k for k in prioritized_keys if k["keyIndex"] not in tried_key_indices]
-        
-        if not available_keys:
-            error_msg = f"All {len(self.api_keys)} API keys exhausted or already tried. Last error: Quota exceeded"
-            logger.error(error_msg)
-            raise Exception(error_msg)
-        
-        # Use the first available key (highest priority)
-        key_info = available_keys[0]
-        api_key = key_info["key"]
-        key_name = key_info["keyName"]
-        current_key_index = key_info["keyIndex"]
-        
-        tried_key_indices.append(current_key_index)
-        
-        logger.info(f"🔑 Using {key_name} (key {current_key_index + 1}/{len(self.api_keys)})")
-        
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel("models/gemini-2.0-flash-001")
         
         # Format angles for prompt
         angles_formatted = "\n".join([f"- {angle}" for angle in angles])
@@ -999,8 +841,7 @@ ADDITIONAL RULES:
         
         try:
             logger.info(f"Generating blog - Article: {article_title[:50]}...")
-            response = model.generate_content(prompt)
-            response_text = response.text.strip()
+            response_text = generate_openai_text(prompt, BLOG_OUTPUT_SCHEMA)
             
             # Parse JSON from response
             json_match = None
@@ -1029,44 +870,9 @@ ADDITIONAL RULES:
                 "tags": tags
             }
         
-        except Exception as e:
-            error_str = str(e)
-            logger.error(f"Error generating blog with API key {current_key_index + 1}: {error_str}")
-            
-            # Check if it's a quota/rate limit error (429)
-            is_quota_error = "429" in error_str or "quota" in error_str.lower() or "rate limit" in error_str.lower()
-            
-            if is_quota_error:
-                logger.warning(f"API key {current_key_index + 1} exhausted (quota/rate limit)")
-                
-                # Extract retry delay from error message if available
-                retry_delay_seconds = None
-                retry_match = re.search(r"Please retry in ([\d.]+)s", error_str)
-                if retry_match:
-                    retry_delay_seconds = int(float(retry_match.group(1))) + 60  # Add 60s buffer
-                else:
-                    retry_delay_seconds = 24 * 60 * 60  # Default: 24 hours
-                
-                # Mark key as exhausted in database (if db is available)
-                try:
-                    # key_name was already set when we selected the key
-                    if self.db:
-                        self.db.mark_key_as_exhausted(key_name, error_str, retry_delay_seconds)
-                except Exception as db_error:
-                    logger.warning(f"Failed to mark key as exhausted in database: {db_error}")
-            
-            # Try next available API key if not all tried
-            prioritized_keys = self.get_prioritized_api_keys()
-            available_keys = [k for k in prioritized_keys if k["keyIndex"] not in tried_key_indices]
-            
-            if available_keys:
-                logger.info(f"Retrying with next available API key ({len(available_keys)} keys remaining)")
-                return self.generate_blog_from_article(article_title, article_content, angles, tried_key_indices)
-            
-            # All keys exhausted - raise with descriptive error
-            error_msg = f"All {len(self.api_keys)} API keys exhausted. Last error: {error_str}"
-            logger.error(error_msg)
-            raise Exception(error_msg)
+        except Exception as error:
+            logger.error("OpenAI blog generation failed: %s", error)
+            raise
 
 
 def process_step1(post: Dict[str, Any], db: Database, article_fetcher: ArticleFetcher) -> bool:
@@ -1149,6 +955,9 @@ def process_step2(post: Dict[str, Any], db: Database, blog_generator: BlogGenera
 
 def process_post(post: Dict[str, Any], db: Database, article_fetcher: ArticleFetcher, blog_generator: BlogGenerator):
     """Process a single post through Steps 1 & 2"""
+    if not is_post_within_processing_window(post.get("date")):
+        logger.info("Skipping post %s: outside today's/yesterday's processing window", post.get("_id"))
+        return
     post_id = post["_id"]
     meta = post.get("meta", {})
     
@@ -1193,8 +1002,8 @@ def main():
         logger.error("DATABASE_URL not configured")
         sys.exit(1)
     
-    if not GEMINI_API_KEYS:
-        logger.error("No GEMINI_API_KEY configured")
+    if not OPENAI_API_KEY and not TEST_MODE:
+        logger.error("OPENAI_API_KEY is not configured")
         sys.exit(1)
     
     if not TEST_MODE:
@@ -1208,7 +1017,7 @@ def main():
     # Initialize components
     db = Database(DATABASE_URL)
     article_fetcher = ArticleFetcher(OLIVEDRIFT_API_KEY, OLIVEDRIFT_BASE_URL, TEST_MODE)
-    blog_generator = BlogGenerator(GEMINI_API_KEYS, TEST_MODE, db)  # Pass db for marking exhausted keys
+    blog_generator = BlogGenerator(TEST_MODE)
     
     if args.post_id:
         # Process single post
