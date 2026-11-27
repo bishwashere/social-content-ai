@@ -247,10 +247,10 @@ export const useChangeCampaignData = () => {
     }) => changeCampaignData(id, name, startDate, autoPostEnabled, autoPostTime, autoPostPlatforms, blogNewsMetadata, repeatNextMonth),
 
     onSuccess: (projectId: string | boolean) => {
-      if (projectId)
-        queryClient.invalidateQueries({
-          queryKey: ["campaignPlanner", projectId],
-        });
+      if (projectId) {
+        queryClient.invalidateQueries({ queryKey: ["campaignPlanner", projectId] });
+        queryClient.invalidateQueries({ queryKey: ["oldCampaigns", projectId] });
+      }
     },
   });
 };

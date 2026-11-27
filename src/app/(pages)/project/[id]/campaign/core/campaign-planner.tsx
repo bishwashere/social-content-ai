@@ -104,6 +104,13 @@ type CampaignScheduleFields = {
   chats?: { length: number } | null;
 };
 
+// Campaign start dates are calendar dates. Keep midnight UTC dates from shifting
+// to the previous day when displayed in an American timezone.
+function campaignCalendarDate(value: Date | string): Date {
+  const date = new Date(value);
+  return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
 /** Campaign whose last scheduled day is strictly before today (same idea as "older" in the list filter). */
 function isPastCampaign(campaign: CampaignScheduleFields): boolean {
   if (!campaign.startDate) return false;
@@ -114,7 +121,7 @@ function isPastCampaign(campaign: CampaignScheduleFields): boolean {
     campaign.chatCount ??
     (campaign.chats?.length ?? 0);
   if (!totalDays || totalDays === 0) return false;
-  const baseDate = new Date(campaign.startDate);
+  const baseDate = campaignCalendarDate(campaign.startDate);
   const lastDayOfCampaign = new Date(baseDate);
   lastDayOfCampaign.setDate(lastDayOfCampaign.getDate() + (totalDays - 1));
   lastDayOfCampaign.setHours(0, 0, 0, 0);
@@ -636,7 +643,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
   const campaignPlannerData = useGetCampaignPlanner({
     projectId: projectId as string,
     loadChats: false, // Start with metadata only
-    limit: 3, // Load latest 3 current campaigns metadata
+    limit: 3, // Show the three newest active campaigns initially
   });
 
   // Load old campaigns only when "Show older campaigns" button is clicked
@@ -760,11 +767,11 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
       new Map(allCampaigns.map(campaign => [campaign.id, campaign])).values()
     );
 
-    // Sort by updatedAt descending
+    // Sort newest-created first; settings changes must not reorder campaigns
     // Handle dates that might be strings (from API) or Date objects
     uniqueCampaigns.sort((a, b) => {
-      const aTime = a.updatedAt instanceof Date ? a.updatedAt.getTime() : new Date(a.updatedAt).getTime();
-      const bTime = b.updatedAt instanceof Date ? b.updatedAt.getTime() : new Date(b.updatedAt).getTime();
+      const aTime = a.createdAt instanceof Date ? a.createdAt.getTime() : new Date(a.createdAt).getTime();
+      const bTime = b.createdAt instanceof Date ? b.createdAt.getTime() : new Date(b.createdAt).getTime();
       return bTime - aTime;
     });
 
@@ -924,7 +931,9 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
 
       // Metadata is stored in database, no need to store in local state
 
-      // Refetch campaign data to show the new campaign
+      // A new plan has auto-post off, so reveal it in the older/draft list.
+      setShowOldCampaigns(true);
+      await oldCampaignsData.refetch();
       await campaignPlannerData.refetch();
       // Clear loaded chats cache since campaign data has changed
       setLoadedChats({});
@@ -1545,8 +1554,11 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
           <>
             {!!mergedCampaignData?.chatsGroupedByCampaign?.length && (
               <div className="mb-2">
-                <h2 className="text-base font-bold">Active Campaigns:</h2>
+                <h2 className="text-base font-bold">{showOldCampaigns ? "All Campaigns" : "Active Campaigns"}</h2>
               </div>
+            )}
+            {!mergedCampaignData?.chatsGroupedByCampaign?.length && !showOldCampaigns && (
+              <p className="py-4 text-sm text-muted-foreground">No active campaigns. Open older campaigns to review a plan or turn auto-post on.</p>
             )}
             {/* Show loading below Active Campaigns when generating campaign */}
             {campaignPlannerMutation.isPending && (
@@ -1557,38 +1569,8 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
             )}
             {(() => {
               const allCampaigns = mergedCampaignData?.chatsGroupedByCampaign || [];
-              const filteredCampaigns = allCampaigns.filter((campaign) => {
-                // If showing old campaigns, show everything
-                if (showOldCampaigns) return true;
-
-                // If campaign has no start date, show it (it's not scheduled yet)
-                if (!campaign.startDate) return true;
-
-                // Calculate if campaign has any future dates based on startDate and totalDays
-                const baseDate = new Date(campaign.startDate);
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-
-                // Get totalDays from campaign (available from campaign table, no need to query chats)
-                // Fallback to chatCount for backward compatibility, then to chats length
-                const totalDays = (campaign as any).totalDays || (campaign as any).chatCount || (campaign.chats?.length || 0);
-                
-                if (totalDays === 0) {
-                  // No days yet, show it
-                  return true;
-                }
-
-                // Calculate the last day of the campaign
-                const lastDayOfCampaign = new Date(baseDate);
-                lastDayOfCampaign.setDate(lastDayOfCampaign.getDate() + (totalDays - 1));
-                lastDayOfCampaign.setHours(0, 0, 0, 0);
-
-                // Campaign is "current" if the last day is today or in the future
-                // Campaign is "old" if the last day is in the past
-                const isCurrentCampaign = lastDayOfCampaign >= today;
-
-                return isCurrentCampaign;
-              });
+              // The server classifies activity from auto-post and queued posts, not dates alone.
+              const filteredCampaigns = allCampaigns;
 
               // Show button if there are campaigns but all are hidden (old campaigns)
               if (allCampaigns.length > 0 && filteredCampaigns.length === 0 && !showOldCampaigns) {
@@ -1639,7 +1621,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                 }
 
                 // To calculate next latest upcoming day to highlight the date
-                const baseDate = campaign.startDate ? new Date(campaign.startDate) : new Date();
+                const baseDate = campaign.startDate ? campaignCalendarDate(campaign.startDate) : new Date();
                 const today = new Date();
                 today.setHours(0, 0, 0, 0);
                 const firstUpcomingTimeline = campaign.chats.find((timeline: { day: number }) => {
@@ -1701,17 +1683,21 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           {campaign.name}
+                          <Badge variant="outline" className="text-xs">
+                            {!campaign.startDate ? "Draft" : campaignIsPast ? "Ended" : campaign.autoPostEnabled ? "Auto-post on" : "Auto-post off"}
+                          </Badge>
                           <div className="hidden sm:block" onClick={(e) => e.stopPropagation()}>
                             <ViewCampaignDetails campaign={campaign} />
                           </div>
                           <p className="text-sm max-md:hidden">• {campaign.goal}</p>
                           <p className="text-sm max-md:hidden">• {campaign.targetAudience}</p>
                           <p className="text-sm">•&nbsp;
-                            {new Date(campaign.startDate ? campaign.startDate : campaign.date).toLocaleDateString("en-US", {
+                            {campaign.startDate ? `Starts ${new Date(campaign.startDate).toLocaleDateString("en-US", {
                               year: "numeric",
                               month: "long",
                               day: "numeric",
-                            })}
+                              timeZone: "UTC",
+                            })}` : "No start date"}
                           </p>
                           <button className="hidden sm:block" onClick={(e) => { e.stopPropagation(); deleteCampaign(campaign.id, campaign.projectId) }}>
                             <Trash className="size-[14px] stroke-red-500" />
@@ -2273,10 +2259,10 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                               const futureDate = new Date(baseDate.getTime() + (timeline.day - 1) * 86400000);
                               futureDate.setHours(0, 0, 0, 0);
 
-                              const isToday = futureDate.toDateString() === today.toDateString();
-                              const isPast = futureDate < today;
+                              const isToday = !!campaign.startDate && futureDate.toDateString() === today.toDateString();
+                              const isPast = !!campaign.startDate && futureDate < today;
                               // To calculate next latest upcoming day to highlight the date
-                              const isFirstUpcoming = !isPast && timeline.day === firstUpcomingDay;
+                              const isFirstUpcoming = !!campaign.startDate && !isPast && timeline.day === firstUpcomingDay;
                               const isHighlighted = isToday || isFirstUpcoming;
 
                               if (isPast && !showPast) return null;
@@ -2287,10 +2273,10 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                   <div className="hidden md:flex items-center justify-end gap-4 min-w-28">
                                     <div className="flex flex-col items-center justify-end">
                                       <span className={`text-sm font-semibold ${isHighlighted ? "text-primary" : "text-gray-600"}`}>
-                                        {futureDate.toLocaleDateString("en-US", { weekday: "long" })}
+                                        {campaign.startDate ? futureDate.toLocaleDateString("en-US", { weekday: "long" }) : `Day ${timeline.day}`}
                                       </span>
                                       <span className="text-xs text-muted-foreground">
-                                        {futureDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                                        {campaign.startDate ? futureDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "Unscheduled"}
                                       </span>
                                     </div>
                                   </div>
@@ -2319,12 +2305,12 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                           <DialogTrigger asChild>
                                             <div className="flex flex-row gap-1 flex-grow text-sm sm:text-base">
                                               <p className={`block md:hidden font-medium ${isHighlighted ? 'text-primary' : 'text-gray-600'}`}>
-                                                {futureDate.toLocaleDateString("en-US", {
+                                                {campaign.startDate ? futureDate.toLocaleDateString("en-US", {
                                                   month: "short",
                                                   day: "numeric",
-                                                })}:
+                                                }) : `Day ${timeline.day}`}:
                                               </p>
-                                              <p>{timeline.title || (campaign.goal === "Blog News" ? `Blog for ${futureDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : '')}</p>
+                                              <p>{timeline.title || (campaign.goal === "Blog News" ? `Blog for ${campaign.startDate ? futureDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "Unscheduled"}` : '')}</p>
                                             </div>
                                           </DialogTrigger>
                                         </div>
@@ -2595,7 +2581,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                                         projectId={project.id}
                                                         timelineDay={timeline.day}
                                                       />
-                                                      <AutoPost platform="instagram" content="" projectId={project.id} mediaUrl={instagramMediaKey} />
+                                                      <AutoPost platform="instagram" content="" projectId={project.id} mediaUrl={instagramMediaKey} campaignId={campaign.id} day={timeline.day} />
                                                       <Checkbox
                                                         checked={(timeline.tickMark as Record<string, boolean>)?.instagram || false}
                                                         onCheckedChange={async (checked) => {
@@ -2977,7 +2963,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                                     projectId={project.id}
                                                     timelineDay={timeline.day}
                                                   />
-                                                  <AutoPost platform={platform} content={resolvedText} projectId={project.id} mediaUrl={platformMediaKey} />
+                                                  <AutoPost platform={platform} content={resolvedText} projectId={project.id} mediaUrl={platformMediaKey} campaignId={campaign.id} day={timeline.day} />
                                                   <Checkbox
                                                     key={platform}
                                                     checked={(timeline.tickMark as Record<string, boolean>)?.[platform] || false}

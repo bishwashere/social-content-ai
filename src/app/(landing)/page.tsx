@@ -532,9 +532,9 @@ export default function ModernLanding() {
         >
           <div className="absolute inset-0 bg-gradient-to-b from-transparent via-purple-950/10 to-transparent" />
           
-          <div className={`relative z-10 max-w-7xl mx-auto px-6 reveal visible`}>
+          <div className={`relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 reveal visible`}>
             {/* Section header */}
-            <div className="text-center mb-16">
+            <div className="text-center mb-8 md:mb-10">
               <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full glass-card border border-cyan-500/30 mb-6">
                 <Lightbulb className="w-4 h-4 text-cyan-400" />
                 <span className="text-sm text-cyan-200">Simple Process</span>

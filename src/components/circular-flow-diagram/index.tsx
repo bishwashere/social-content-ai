@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import { STEPS, COLORS } from "./constants";
 import { polarToCartesian, describeArc } from "./utils";
 
@@ -10,21 +10,12 @@ import { polarToCartesian, describeArc } from "./utils";
  * Responsive, SVG-based, minimal colors (brand + neutral).
  */
 export function CircularFlowDiagram() {
-  const [isMobile, setIsMobile] = useState(false);
-
-  useEffect(() => {
-    const update = () => setIsMobile(window.innerWidth < 768);
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-
-  const padding = isMobile ? 170 : 120;
-  const width = 360 + padding * 2;
-  const height = 520;
+  // Give the diagram room to breathe now that sections scroll naturally.
+  const width = 700;
+  const height = 550;
   const cx = width / 2;
-  const cy = 330;
-  const r = 100;
+  const cy = 345;
+  const r = 115;
   const maxStrokeWidth = 4;
   const rArc = r - maxStrokeWidth / 2; // Offset inward by half stroke width
   const arrowLength = 22.5;
@@ -46,7 +37,7 @@ export function CircularFlowDiagram() {
   const entryGradientId = `entry-gradient-${id.replace(/:/g, "")}`;
 
   return (
-    <div className="circular-flow-diagram w-full min-w-0 max-w-full sm:max-w-md md:max-w-xl lg:max-w-3xl xl:max-w-4xl 2xl:max-w-5xl mx-0 sm:mx-auto px-[1px] sm:px-4 [&_svg]:text-[32px] sm:[&_svg]:text-[32px] md:[&_svg]:text-[16px] lg:[&_svg]:text-[17px] xl:[&_svg]:text-[18px]">
+    <div className="circular-flow-diagram w-full min-w-0 max-w-5xl mx-auto [&_svg]:text-[32px] md:[&_svg]:text-[22px]">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto min-h-[280px] sm:min-h-[320px] md:min-h-[360px]"
@@ -125,21 +116,21 @@ export function CircularFlowDiagram() {
             Step 1
           </text>
           <rect
-            x={cx + 32}
-            y={26}
+            x={cx + 54}
+            y={25}
             width={84}
-            height={14}
+            height={16}
             rx={7}
             fill="rgba(59, 130, 246, 0.12)"
             stroke="rgba(59, 130, 246, 0.4)"
             strokeWidth="1"
           />
           <text
-            x={cx + 74}
+            x={cx + 96}
             y={33}
             textAnchor="middle"
             dominantBaseline="middle"
-            style={{ fontSize: "0.65em", fill: "#64748b", fontWeight: 500, textRendering: "optimizeLegibility" }}
+            style={{ fontSize: "14px", fill: "#93c5fd", fontWeight: 500, textRendering: "optimizeLegibility" }}
           >
             You do this
           </text>
@@ -263,8 +254,6 @@ export function CircularFlowDiagram() {
               gap +
               badgeWidth / 2
               : stepNumX - stepNumWidth - gap - badgeWidth / 2;
-          const badgeColor = (badge as string) === "You do this" ? COLORS.badgeYou : COLORS.badgeAi;
-          const badgeBg = (badge as string) === "You do this" ? COLORS.badgeYouBg : COLORS.badgeAiBg;
           const badgeTextColor = (badge as string) === "You do this" ? "#93c5fd" : "#86efac";
           const isAutomationStep = !isStep2;
           return (
@@ -302,7 +291,7 @@ export function CircularFlowDiagram() {
                 y={lineY}
                 textAnchor="middle"
                 dominantBaseline="middle"
-                className="text-[15px] sm:text-[15px] md:text-[14px] lg:text-[12px] xl:text-[12px]"
+                className="text-[15px] sm:text-[15px] md:text-[14px]"
                 style={{
                   fill: badgeTextColor,
                   fontWeight: isStep2 ? 600 : 500,

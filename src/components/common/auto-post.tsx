@@ -1,5 +1,6 @@
 "use client"
 import React from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
 import { signIn } from 'next-auth/react'
@@ -23,9 +24,12 @@ type Props = {
   content: string
   projectId: string
   mediaUrl?: string
+  campaignId?: string
+  day?: number
 }
 
-const AutoPost = ({ platform, content, projectId, mediaUrl }: Props) => {
+const AutoPost = ({ platform, content, projectId, mediaUrl, campaignId, day }: Props) => {
+  const queryClient = useQueryClient()
   const [isDatePickerOpen, setIsDatePickerOpen] = React.useState(false)
   const [isAlertOpen, setIsAlertOpen] = React.useState(false)
   const [isProviderSelectOpen, setIsProviderSelectOpen] = React.useState(false)
@@ -153,12 +157,16 @@ const AutoPost = ({ platform, content, projectId, mediaUrl }: Props) => {
       platform: platformName,
       projectId,
       date: date.toISOString(),
-      ...(mediaUrl && { media: mediaUrl })
+      ...(mediaUrl && { media: mediaUrl }),
+      ...(campaignId && day != null && { meta: { campaignId, day, source: "campaign" } })
     })
 
     if (!res) {
       toast.error("Failed to schedule post")
     } else {
+      await queryClient.invalidateQueries({ queryKey: ["campaignPlanner", projectId] })
+      await queryClient.invalidateQueries({ queryKey: ["oldCampaigns", projectId] })
+      if (campaignId) await queryClient.invalidateQueries({ queryKey: ["campaignChats", campaignId] })
       //trigger post for now
       if (isNow) {
         fetch("/api/post")

@@ -3,6 +3,19 @@
 import { prisma } from "@/lib/prisma";
 import { s3 } from "@/lib/s3";
 import { PLATFORM_IDS } from "@/constants/platforms";
+import { getPostProcessingWindow } from "@/lib/post-processing-window";
+
+async function getQueuedCampaignIds(projectId: string) {
+  const posts = await prisma.scheduledPost.findMany({
+    where: { projectId, status: { in: ["pending", "processing"] }, date: { gte: getPostProcessingWindow().gte } },
+    select: { meta: true },
+  });
+  return new Set(posts.flatMap(post => {
+    const id = (post.meta as { campaignId?: unknown } | null)?.campaignId;
+    return typeof id === "string" ? [id] : [];
+  }));
+}
+
 
 export const getCampaignPlanner = async (projectId: string) => {
   const planners = await prisma.campaignPlanner.findMany({
@@ -21,7 +34,7 @@ export const getCampaignPlanner = async (projectId: string) => {
           chats: p.chats.sort((a, b) => a.day - b.day), // day 1, 2, 3
           goal: p.goal,
           targetAudience: p.targetAudience,
-          date: p.updatedAt,
+          date: p.createdAt,
           startDate: p.startDate ? new Date(p.startDate) : null, // normalize
           createdAt: p.createdAt,
           updatedAt: p.updatedAt,
@@ -34,15 +47,15 @@ export const getCampaignPlanner = async (projectId: string) => {
           repeatNextMonth: p.repeatNextMonth ?? false,
         }))
         .sort((a, b) => {
-          // Sort by updatedAt descending (latest first) for all campaigns
-          return b.updatedAt.getTime() - a.updatedAt.getTime();
+          // Sort by creation date so editing settings never reorders campaigns
+          return b.createdAt.getTime() - a.createdAt.getTime();
         }),
     };
 
 };
 
 // Lightweight function to get only campaign metadata without chats for faster initial load
-// Returns only current campaigns (hides old campaigns where last chat day is in the past)
+// Active means queued work or enabled auto-post with a remaining campaign date.
 export const getCampaignPlannerMetadata = async (projectId: string, limit?: number) => {
   const startTime = Date.now();
   const requestId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -77,7 +90,7 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
         repeatNextMonth: true,
       },
       orderBy: {
-        updatedAt: 'desc', // Latest first
+        createdAt: 'desc', // Latest first
       },
     });
     
@@ -85,9 +98,12 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
     console.log(`[getCampaignPlannerMetadata] [${requestId}] Database query completed in ${queryDuration}ms, found ${planners.length} campaigns`);
 
     // Filter to only current campaigns (hide old campaigns)
-    // Old campaign = campaign whose last day is older than today
+    // Disabled campaigns belong in the older list even when their dates are in the future.
     // Use totalDays directly from campaign table instead of querying chats
+    const queuedCampaignIds = await getQueuedCampaignIds(projectId);
     const currentCampaigns = planners.filter((p) => {
+      if (queuedCampaignIds.has(p.id)) return true;
+      if (!p.autoPostEnabled) return false;
       // If no start date, it's current (not scheduled yet)
       if (!p.startDate) return true;
       
@@ -125,7 +141,7 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
         name: p.name,
         goal: p.goal,
         targetAudience: p.targetAudience,
-        date: p.updatedAt,
+        date: p.createdAt,
         startDate: p.startDate ? new Date(p.startDate) : null,
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
@@ -159,7 +175,7 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
   }
 };
 
-// Function to load old campaigns (campaigns where all dates have passed)
+// Load disabled and ended campaigns for the older list.
 export const getOldCampaigns = async (projectId: string) => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -186,13 +202,16 @@ export const getOldCampaigns = async (projectId: string) => {
       totalDays: true, // Include totalDays from campaign table
     },
     orderBy: {
-      updatedAt: 'desc',
+      createdAt: 'desc',
     },
   });
 
-  // Filter to only old campaigns (where last day is in the past)
+  // Mirror the active query: queued campaigns stay active; disabled campaigns are older.
   // Use totalDays directly from campaign table instead of querying chats
+  const queuedCampaignIds = await getQueuedCampaignIds(projectId);
   const oldCampaigns = allPlanners.filter((p) => {
+    if (queuedCampaignIds.has(p.id)) return false;
+    if (!p.autoPostEnabled) return true;
     if (!p.startDate) return false; // No start date means not scheduled, not old
     
     // If no totalDays, it's not old (might be a new campaign)
@@ -215,7 +234,7 @@ export const getOldCampaigns = async (projectId: string) => {
       name: p.name,
       goal: p.goal,
       targetAudience: p.targetAudience,
-      date: p.updatedAt,
+      date: p.createdAt,
       startDate: p.startDate ? new Date(p.startDate) : null,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
@@ -236,7 +255,7 @@ export const getScheduledPostsForCampaign = async (campaignId: string) => {
   // MongoDB Prisma doesn't support path queries, so we fetch and filter
   const allScheduledPosts = await prisma.scheduledPost.findMany({
     where: {
-      status: { not: "posted" }, // Only get pending/scheduled posts, not already posted
+      status: { in: ["pending", "processing"] }, // Completed/cancelled posts are not queued work
     },
     orderBy: { date: "asc" },
   });
