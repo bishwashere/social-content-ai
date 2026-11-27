@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { TrendingUp, ArrowUpRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/backend-apis/auth/hooks";
@@ -83,19 +83,17 @@ export function DashboardAnalyticsGraph() {
   const userId = session?.user?.id ?? "";
   const { isLoading, data } = useGetDashboardAnalyticsMetrics(userId);
   const [timeRange, setTimeRange] = useState<TimeRange>(30);
-  const [chartData, setChartData] = useState<ChartDataPoint[]>([]);
   const router = useRouter();
 
-  useEffect(() => {
+  const chartData = useMemo(() => {
     if (!data?.data || !Array.isArray(data.data)) {
-      setChartData([]);
-      return;
+      return [];
     }
-    setChartData(buildChartData(data.data, timeRange));
+    return buildChartData(data.data, timeRange);
   }, [data, timeRange]);
 
   if (!userId) return null;
-  if (!isLoading && !data?.hasCampaigns) return null;
+  if (!isLoading && (!data?.hasCampaigns || chartData.length === 0)) return null;
 
   const handleNavigate = () => router.push("/dashboard/analytics");
 
@@ -139,10 +137,6 @@ export function DashboardAnalyticsGraph() {
       <div className="px-2 pb-3" onClick={(e) => e.stopPropagation()}>
         {isLoading ? (
           <Skeleton className="w-full h-[220px] rounded-xl mt-3" />
-        ) : chartData.length === 0 ? (
-          <div className="flex items-center justify-center h-[220px] text-sm text-muted-foreground">
-            No post data in the selected period
-          </div>
         ) : (
           <AnalyticsChart chartData={chartData} compact />
         )}
