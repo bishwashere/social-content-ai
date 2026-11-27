@@ -89,7 +89,9 @@ async function resolveSupportingContext(projectId: string) {
 
   let randomTemplate: { content: string } | null | undefined;
   try {
-    randomTemplate = await prisma.template.findFirst({ skip: randomIndex });
+    // Generation only needs text. Avoid decoding legacy category/date fields,
+    // which can contain values no longer represented by the Prisma schema.
+    randomTemplate = await prisma.template.findFirst({ skip: randomIndex, select: { content: true } });
   } catch (dateError: any) {
     if (
       dateError?.code === "P2023" ||
@@ -103,31 +105,9 @@ async function resolveSupportingContext(projectId: string) {
 
       const rawData: any[] = rawTemplates.cursor?.firstBatch || [];
       if (rawData.length > 0) {
-        const safeDate = (d: any): Date => {
-          if (!d) return new Date();
-          if (d instanceof Date) return isNaN(d.getTime()) ? new Date() : d;
-          if (typeof d === "string") {
-            const p = new Date(d);
-            return isNaN(p.getTime()) ? new Date() : p;
-          }
-          if (d?.$date) {
-            const p = new Date(d.$date);
-            return isNaN(p.getTime()) ? new Date() : p;
-          }
-          return new Date();
-        };
         const t = rawData[randomIndex % rawData.length];
         randomTemplate = {
-          id: t._id?.$oid ?? t._id?.toString() ?? t._id,
-          title: t.title,
-          description: t.description,
-          category: t.category,
           content: t.content,
-          icon: t.icon ?? null,
-          source: t.source ?? null,
-          sourcePostId: t.sourcePostId ?? null,
-          createdAt: safeDate(t.createdAt),
-          updatedAt: safeDate(t.updatedAt),
         };
       }
     } else {
