@@ -123,6 +123,7 @@ model CampaignPlanner {
   startDate         DateTime?
   platforms         String[]       @default(["twitter", "linkedin", "instagram", "facebook", "threads", "reddit", "tiktok"])
   autoPostEnabled   Boolean        @default(false)
+  pausedAt          DateTime? // Explicitly paused; new drafts remain active with auto-post off
   autoPostTime      String?
   autoPostPlatforms String[]
   blogNewsMetadata  Json? // Store Blog News metadata (topics, angles, webhook) at campaign level

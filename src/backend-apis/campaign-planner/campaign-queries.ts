@@ -41,6 +41,7 @@ export const getCampaignPlanner = async (projectId: string) => {
           projectId: p.projectId.toString(),
           platforms: p.platforms,
           autoPostEnabled: p.autoPostEnabled,
+          pausedAt: p.pausedAt,
           autoPostTime: p.autoPostTime,
           autoPostPlatforms: p.autoPostPlatforms || [],
           blogNewsMetadata: (p as any).blogNewsMetadata || null, // Blog News metadata at campaign level
@@ -55,7 +56,7 @@ export const getCampaignPlanner = async (projectId: string) => {
 };
 
 // Lightweight function to get only campaign metadata without chats for faster initial load
-// Active means queued work or enabled auto-post with a remaining campaign date.
+// New drafts and unpaused plans stay active; explicitly paused and ended plans are older.
 export const getCampaignPlannerMetadata = async (projectId: string, limit?: number) => {
   const startTime = Date.now();
   const requestId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -83,6 +84,7 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
         projectId: true,
         platforms: true,
         autoPostEnabled: true,
+        pausedAt: true,
         autoPostTime: true,
         autoPostPlatforms: true,
         blogNewsMetadata: true,
@@ -98,12 +100,12 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
     console.log(`[getCampaignPlannerMetadata] [${requestId}] Database query completed in ${queryDuration}ms, found ${planners.length} campaigns`);
 
     // Filter to only current campaigns (hide old campaigns)
-    // Disabled campaigns belong in the older list even when their dates are in the future.
+    // Explicitly paused campaigns belong in the older list even with future dates.
     // Use totalDays directly from campaign table instead of querying chats
     const queuedCampaignIds = await getQueuedCampaignIds(projectId);
     const currentCampaigns = planners.filter((p) => {
       if (queuedCampaignIds.has(p.id)) return true;
-      if (!p.autoPostEnabled) return false;
+      if (p.pausedAt) return false;
       // If no start date, it's current (not scheduled yet)
       if (!p.startDate) return true;
       
@@ -148,6 +150,7 @@ export const getCampaignPlannerMetadata = async (projectId: string, limit?: numb
         projectId: p.projectId.toString(),
         platforms: p.platforms,
         autoPostEnabled: p.autoPostEnabled,
+          pausedAt: p.pausedAt,
         autoPostTime: p.autoPostTime,
         autoPostPlatforms: p.autoPostPlatforms || [],
         blogNewsMetadata: (p as any).blogNewsMetadata || null,
@@ -196,6 +199,7 @@ export const getOldCampaigns = async (projectId: string) => {
       projectId: true,
       platforms: true,
       autoPostEnabled: true,
+        pausedAt: true,
       autoPostTime: true,
       autoPostPlatforms: true,
       blogNewsMetadata: true,
@@ -211,7 +215,7 @@ export const getOldCampaigns = async (projectId: string) => {
   const queuedCampaignIds = await getQueuedCampaignIds(projectId);
   const oldCampaigns = allPlanners.filter((p) => {
     if (queuedCampaignIds.has(p.id)) return false;
-    if (!p.autoPostEnabled) return true;
+    if (p.pausedAt) return true;
     if (!p.startDate) return false; // No start date means not scheduled, not old
     
     // If no totalDays, it's not old (might be a new campaign)
@@ -241,6 +245,7 @@ export const getOldCampaigns = async (projectId: string) => {
       projectId: p.projectId.toString(),
       platforms: p.platforms,
       autoPostEnabled: p.autoPostEnabled,
+          pausedAt: p.pausedAt,
       autoPostTime: p.autoPostTime,
       autoPostPlatforms: p.autoPostPlatforms || [],
       blogNewsMetadata: (p as any).blogNewsMetadata || null,

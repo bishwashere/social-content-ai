@@ -931,9 +931,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
 
       // Metadata is stored in database, no need to store in local state
 
-      // A new plan has auto-post off, so reveal it in the older/draft list.
-      setShowOldCampaigns(true);
-      await oldCampaignsData.refetch();
+      // New drafts remain visible in the active list until explicitly paused.
       await campaignPlannerData.refetch();
       // Clear loaded chats cache since campaign data has changed
       setLoadedChats({});
@@ -1684,7 +1682,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                         <div className="flex flex-wrap items-center gap-2">
                           {campaign.name}
                           <Badge variant="outline" className="text-xs">
-                            {!campaign.startDate ? "Draft" : campaignIsPast ? "Ended" : campaign.autoPostEnabled ? "Auto-post on" : "Auto-post off"}
+                            {campaign.pausedAt ? "Paused" : !campaign.startDate ? "Draft" : campaignIsPast ? "Ended" : campaign.autoPostEnabled ? "Auto-post on" : "Auto-post off"}
                           </Badge>
                           <div className="hidden sm:block" onClick={(e) => e.stopPropagation()}>
                             <ViewCampaignDetails campaign={campaign} />

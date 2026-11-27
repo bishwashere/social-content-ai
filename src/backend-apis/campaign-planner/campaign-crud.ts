@@ -167,7 +167,10 @@ export const changeCampaignData = async (
 
     if (name !== undefined) updateFields.name = name;
     if (startDate !== undefined) updateFields.startDate = startDate;
-    if (autoPostEnabled !== undefined) updateFields.autoPostEnabled = autoPostEnabled;
+    if (autoPostEnabled !== undefined) {
+      updateFields.autoPostEnabled = autoPostEnabled;
+      updateFields.pausedAt = autoPostEnabled ? null : new Date();
+    }
     if (autoPostTime !== undefined) updateFields.autoPostTime = autoPostTime;
     if (autoPostPlatforms !== undefined) updateFields.autoPostPlatforms = autoPostPlatforms;
     if (repeatNextMonth !== undefined) updateFields.repeatNextMonth = repeatNextMonth;

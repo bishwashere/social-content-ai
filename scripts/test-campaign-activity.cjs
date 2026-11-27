@@ -6,10 +6,11 @@ const now = new Date();
 const future = new Date(now.getTime() + 86400000 * 5);
 const past = new Date(now.getTime() - 86400000 * 40);
 const rows = [
-  { id: 'disabled-future', autoPostEnabled: false, startDate: future, totalDays: 30 },
-  { id: 'disabled-no-date', autoPostEnabled: false, startDate: null, totalDays: 30 },
+  { id: 'disabled-future', pausedAt: now, autoPostEnabled: false, startDate: future, totalDays: 30 },
+  { id: 'disabled-no-date', pausedAt: now, autoPostEnabled: false, startDate: null, totalDays: 30 },
   { id: 'enabled-future', autoPostEnabled: true, startDate: future, totalDays: 30 },
   { id: 'ended', autoPostEnabled: true, startDate: past, totalDays: 1 },
+  { id: 'new-draft', autoPostEnabled: false, startDate: future, totalDays: 30 },
   { id: 'queued', autoPostEnabled: false, startDate: future, totalDays: 30 },
 ].map((r, i) => ({ ...r, projectId: 'project', createdAt: new Date(now.getTime() - i * 1000), updatedAt: now, platforms: ['facebook'], autoPostPlatforms: [], chats: [] }));
 const exportsObject = {};
@@ -22,7 +23,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/backend-apis/campaign
 });
 (async () => {
   const active = await exportsObject.getCampaignPlannerMetadata('project', 3);
-  assert.deepEqual(Array.from(active.chatsGroupedByCampaign, c => c.id), ['enabled-future', 'queued']);
+  assert.deepEqual(Array.from(active.chatsGroupedByCampaign, c => c.id), ['enabled-future', 'new-draft', 'queued']);
   assert.equal(active.hasOldCampaigns, true);
   const capped = await exportsObject.getCampaignPlannerMetadata('project', 1);
   assert.equal(capped.chatsGroupedByCampaign.length, 1);
