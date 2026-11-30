@@ -762,7 +762,7 @@ export async function GET(request: NextRequest) {
           if (hasAnyCampaign) {
             // Check if any campaign needs content and also track campaigns with active chats
             projectCampaigns.forEach(campaign => {
-              if (!campaign.startDate) return;
+              if (campaign.pausedAt || !campaign.startDate) return;
               
               // Check if this is a Blog News campaign (has webhook in blogNewsMetadata)
               // Blog News campaigns generate content automatically, so skip them
@@ -1101,6 +1101,8 @@ export async function GET(request: NextRequest) {
           const projectCampaignsForEnding = campaignsByProject.get(projectId) || [];
           console.log(`📊 Checking ${projectCampaignsForEnding.length} campaigns for project "${projectName}" (${projectId})`);
           projectCampaignsForEnding.forEach(campaign => {
+            // Paused plans are historical, even when their calendar still has future days.
+            if (campaign.pausedAt) return;
             if (!campaign.startDate) {
               console.log(`⏭️ Skipping campaign "${campaign.name || "Untitled"}" - no startDate`);
               return;

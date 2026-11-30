@@ -498,6 +498,7 @@ async function handleGetPendingTasks(userId: string) {
         name: true,
         projectId: true,
         startDate: true,
+        pausedAt: true,
         chats: { select: { day: true, status: true } },
       },
     }),
@@ -524,7 +525,7 @@ async function handleGetPendingTasks(userId: string) {
 
   // Campaigns needing content
   campaigns.forEach((campaign) => {
-    if (!campaign.startDate) return;
+    if (campaign.pausedAt || !campaign.startDate) return;
     const startDate = new Date(campaign.startDate);
     startDate.setHours(0, 0, 0, 0);
 
