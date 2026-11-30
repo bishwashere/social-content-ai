@@ -148,6 +148,8 @@ enum Status {
 model CampaignChat {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   plannerId String   @db.ObjectId
+  contentFormat String? // regular, short, or optional text_card; stable across retries
+  automaticCardMedia Json? // Generated mix cards, tracked separately from user-uploaded media
   title     String?
   prompt    String   @default("")
   day       Int

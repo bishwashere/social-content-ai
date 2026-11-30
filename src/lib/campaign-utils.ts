@@ -8,6 +8,7 @@
  * No "use server" directive here — this is a plain module importable from both contexts.
  */
 
+import { planCampaignContentMix, campaignFormatPrompt, isTextCardEligible, CampaignContentFormat } from "@/lib/campaign-content-mix";
 import { AI } from "@/lib/ai";
 import { cleanAIGeneratedText } from "@/lib/clean-ai-text";
 import { getRandomInRange } from "@/lib/getRandomInRange";
@@ -37,7 +38,7 @@ export type CampaignDayGenerationProps = {
    */
   dryRun?: boolean;
   /**
-   * Skip the Instagram text-card image generation step.
+   * Skip automatic text-card image generation.
    * Automatically true when dryRun is true.
    */
   skipTextCard?: boolean;
@@ -178,6 +179,11 @@ export async function runCampaignDayGeneration(
   });
   if (!projectCampaign) return { success: false, message: "Campaign not found" };
 
+  const chatToUpdate = projectCampaign.chats.find(c => c.day === day);
+  if (!chatToUpdate) return { success: false, message: `No chat found for day ${day}` };
+  const format = (chatToUpdate.contentFormat || planCampaignContentMix(projectCampaign.chats.map(c => c.day), campaignId).get(day) || "regular") as CampaignContentFormat;
+  const useMix = projectCampaign.goal !== "Blog News";
+
   // --- Coin check ---
   // Starter campaigns have free generation; coins are charged at schedule time instead.
   const effectiveSkipCoinCheck = skipCoinCheck || !!projectCampaign.isStarterCampaign;
@@ -210,7 +216,7 @@ export async function runCampaignDayGeneration(
   ).filter((p: string) => p !== PLATFORM_IDS.TIKTOK);
 
   // --- Build prompt with placeholder hint ---
-  const userPrompt = buildCampaignPrompt(prompt, project as any);
+  const userPrompt = buildCampaignPrompt(prompt, project as any) + (useMix ? "\n" + campaignFormatPrompt(format) : "");
 
   // --- Dry-run: return assembled prompt without calling AI or writing DB ---
   if (dryRun) {
@@ -251,47 +257,42 @@ export async function runCampaignDayGeneration(
       typeof content === "string" ? cleanAIGeneratedText(content) : content;
   }
 
-  // --- Find the target CampaignChat record ---
-  const chatToUpdate = projectCampaign.chats.find((c) => c.day === day);
-  if (!chatToUpdate) {
-    return { success: false, message: `No chat found for day ${day}` };
-  }
-
-  // --- Instagram text-card image (optional, skipped in dry-run) ---
+  // Reuse the existing renderer and styles. Card opportunities fall back to text
+  // when the actual copy is too long, contains links, or rendering fails.
   const mediaUpdate: Record<string, string> = {};
-  if (
-    !skipTextCard &&
-    platforms.includes(PLATFORM_IDS.INSTAGRAM) &&
-    cleanedContent[PLATFORM_IDS.INSTAGRAM]
-  ) {
-    const { generateTextCardImage } = await import(
-      "@/backend-apis/text-image/actions"
-    );
-    const textCardResult = await generateTextCardImage({
-      content: cleanedContent[PLATFORM_IDS.INSTAGRAM],
-      userId,
-      campaignId,
-      day,
-    });
-    if (textCardResult.success && textCardResult.mediaKey) {
-      mediaUpdate[PLATFORM_IDS.INSTAGRAM] = textCardResult.mediaKey;
-    } else {
-      console.warn(
-        "[campaign-utils] Failed to generate Instagram text card:",
-        textCardResult.error
-      );
+  const cardPlatforms = new Set<string>([PLATFORM_IDS.FACEBOOK, PLATFORM_IDS.X, 'twitter', PLATFORM_IDS.LINKEDIN, PLATFORM_IDS.THREADS]);
+  if (!skipTextCard) {
+    for (const platform of platforms) {
+      const content = cleanedContent[platform];
+      const instagram = platform === PLATFORM_IDS.INSTAGRAM;
+      const optionalCard = useMix && format === 'text_card' && cardPlatforms.has(platform) && content && isTextCardEligible(content);
+      if (!content || (!instagram && !optionalCard)) continue;
+      const { generateTextCardImage } = await import('@/backend-apis/text-image/actions');
+      const result = await generateTextCardImage({ content, userId, campaignId, day });
+      if (result.success && result.mediaKey) mediaUpdate[platform] = result.mediaKey;
+      else console.warn('[campaign-utils] Text card unavailable, keeping text:', result.error);
     }
   }
 
   // --- Persist to DB ---
   const existingMedia = (chatToUpdate.media as Record<string, string>) || {};
-  const mergedMedia = { ...existingMedia, ...mediaUpdate };
+  const previousAutomaticCards = (chatToUpdate.automaticCardMedia as Record<string, string>) || {};
+  const mergedMedia = { ...existingMedia };
+  if (!skipTextCard) {
+    // Regeneration must not leave an old card attached to newly changed copy.
+    for (const [platform, key] of Object.entries(previousAutomaticCards)) {
+      if (mergedMedia[platform] === key) delete mergedMedia[platform];
+    }
+  }
+  Object.assign(mergedMedia, mediaUpdate);
 
   await prisma.campaignChat.update({
     where: { id: chatToUpdate.id },
     data: {
+      ...(useMix ? { contentFormat: format } : {}),
       contents: cleanedContent,
-      media: Object.keys(mergedMedia).length > 0 ? mergedMedia : undefined,
+      media: mergedMedia,
+      ...(!skipTextCard ? { automaticCardMedia: mediaUpdate } : {}),
       status: "GENERATED",
       referencePostContent: redditPopularPost?.slice(0, 50) || "",
     },

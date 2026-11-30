@@ -1,6 +1,8 @@
 "use server";
 
 import { CampaignPlanner } from "@/lib/campaign-planner";
+import { planCampaignContentMix } from "@/lib/campaign-content-mix";
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 
 export const startCampaignPlanner = async (
@@ -12,7 +14,9 @@ export const startCampaignPlanner = async (
   platforms: string[],
   blogNewsMetadata?: { topics: string[]; angles: string[]; webhook: string; platforms?: string[]; targetAudience?: string; productRelated?: boolean }
 ) => {
+  const mix = planCampaignContentMix(plan.data.map(d => d.day), randomUUID());
   const chatData: {
+    contentFormat?: string;
     title: string;
     day: number;
     prompt: string;
@@ -24,6 +28,7 @@ export const startCampaignPlanner = async (
     // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     tickMark: {};
   }[] = plan.data.map((d) => ({
+    contentFormat: plan.goal === "Blog News" ? undefined : mix.get(d.day),
     title: d.task,
     day: d.day,
     prompt: "",

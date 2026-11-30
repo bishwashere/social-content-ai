@@ -33,7 +33,7 @@ async function tryAutoGenerateCampaignContent(post: {
   projectId: string;
   platform: string;
   meta: unknown;
-}): Promise<string | null> {
+}): Promise<{ content: string; media?: string } | null> {
   const meta = post.meta as Record<string, any>;
   if (!meta?.campaignId || !meta?.day) return null;
 
@@ -61,7 +61,10 @@ async function tryAutoGenerateCampaignContent(post: {
   const twitterAlias = post.platform === "twitter" ? "x" : null;
   const existingContent =
     existingContents[post.platform] ?? (twitterAlias ? existingContents[twitterAlias] : null);
-  if (existingContent) return existingContent;
+  if (existingContent) {
+    const media = campaignChat.media as Record<string, string> | null;
+    return { content: existingContent, media: media?.[post.platform] ?? (twitterAlias ? media?.[twitterAlias] : undefined) };
+  }
 
   const user = campaignChat.planner?.project?.user;
   if (!user) {
@@ -93,11 +96,9 @@ async function tryAutoGenerateCampaignContent(post: {
   // Re-fetch to get the freshly generated content
   const updated = await prisma.campaignChat.findUnique({ where: { id: campaignChat.id } });
   const updatedContents = updated?.contents as Record<string, string>;
-  return (
-    updatedContents?.[post.platform] ??
-    (twitterAlias ? updatedContents?.[twitterAlias] : null) ??
-    null
-  );
+  const content = updatedContents?.[post.platform] ?? (twitterAlias ? updatedContents?.[twitterAlias] : null);
+  const media = updated?.media as Record<string, string> | null;
+  return content ? { content, media: media?.[post.platform] ?? (twitterAlias ? media?.[twitterAlias] : undefined) } : null;
 }
 
 /**
@@ -283,9 +284,9 @@ export const GET = applyMiddleware(
         if (generated) {
           await prisma.scheduledPost.update({
             where: { id: post.id },
-            data: { content: generated },
+            data: { content: generated.content, ...(generated.media ? { media: generated.media } : {}) },
           });
-          return { ...post, content: generated };
+          return { ...post, content: generated.content, media: generated.media || post.media };
         }
         return post;
       })
