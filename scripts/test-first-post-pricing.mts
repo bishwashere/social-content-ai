@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import { shouldShowLowCreditPricing, LOW_CREDIT_THRESHOLD } from "../src/lib/low-credit-pricing.ts";
+const free = { hasActiveSubscription: false, projectCount: 1 };
+assert.equal(LOW_CREDIT_THRESHOLD, 10);
+for (const credits of [100, 99, 50, 11]) assert.equal(shouldShowLowCreditPricing({ ...free, credits }), false);
+for (const credits of [10, 1, 0]) assert.equal(shouldShowLowCreditPricing({ ...free, credits }), true);
+assert.equal(shouldShowLowCreditPricing({ ...free, credits: 0, projectCount: 0 }), false);
+assert.equal(shouldShowLowCreditPricing({ ...free, credits: 0, hasActiveSubscription: true }), false);
+assert.equal(shouldShowLowCreditPricing({ ...free, credits: NaN }), false);
+console.log("First-post and low-credit pricing policy assertions passed");

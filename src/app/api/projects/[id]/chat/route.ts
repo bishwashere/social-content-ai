@@ -13,6 +13,13 @@ export const GET = applyMiddleware(
   validateUserAuth({ errorIfNotAuthenticated: true }),
   catchApiAsyncError(async (req) => {
     const projectId = req.nextUrl.pathname.split("/")[3];
+    // @ts-expect-error - user attached by authentication middleware
+    const user = req.parsed.user;
+    const project = await prisma.projects.findFirst({
+      where: { id: projectId, OR: [{ userId: user.id }, { invitedUsers: { some: { userId: user.id } } }] },
+      select: { id: true },
+    });
+    if (!project) return sendNextResponse({ status: 403, message: "You do not have access to this project" });
     const chats = await prisma.projectChat.findMany({
       where: {
         projectId: projectId,

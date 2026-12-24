@@ -19,7 +19,6 @@ import { DashboardChat, type DashboardChatMode } from "./_components/dashboard-c
 import { DashboardAnalyticsGraph } from "./_components/dashboard-analytics-graph";
 import { useWidgetVisibility } from "@/providers/widget-visibility-provider";
 import { AdminQuickLinks } from "./_components/admin-quick-links";
-import { DashboardIntroTour } from "@/components/common/dashboard-intro-tour";
 import { isSubscriptionExpired } from "@/lib/sub";
 import { AUTH_TOKEN_COOKIE_NAME, FREE_DASHBOARD_CHAT_SESSIONS } from "@/constants/common";
 
@@ -47,9 +46,6 @@ export default function Home() {
   const [chatFlowType, setChatFlowType] = useState<DashboardChatMode>("chat");
   const [initialChatMessage, setInitialChatMessage] = useState("");
   const [sessionLimitReached, setSessionLimitReached] = useState(false);
-  const [dashboardIntroOpen, setDashboardIntroOpen] = useState(false);
-  const introShownRef = useRef(false);
-  const introTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Determine if user is new (has fewer than 3 projects)
   const isNewUser = (projects.data?.length ?? 0) < 3;
@@ -69,48 +65,6 @@ export default function Home() {
       }
     }
   }, [session, sessionLoading]);
-
-  // Show the one-time dashboard intro after the user has at least 1 project
-  // (meaning they've been through onboarding and demo — complete or cancelled).
-  // Guard: don't show while the onboarding or pricing modals are still open.
-  //
-  // IMPORTANT: the timer is stored in introTimerRef and is NOT cleared in this
-  // effect's own cleanup — only on component unmount.  Without this, React
-  // Query's stale-while-revalidate background refetch gives `session` a new
-  // object reference on client-side navigation, causing the effect cleanup to
-  // fire and cancel the timer before it can open the tour.
-  useEffect(() => {
-    if (introShownRef.current) return;
-    if (sessionLoading || sessionError) return;
-    if (projects.isLoading) return;
-    if (pricingModalOpen || onboardingOpen) return;
-    if (!session) return;
-
-    const hasProjects = (projects.data?.length ?? 0) >= 1;
-    const alreadySeen = (session?.user as { dashboardIntroShown?: boolean })
-      ?.dashboardIntroShown ?? false;
-
-    if (hasProjects && !alreadySeen) {
-      introShownRef.current = true;
-      // Store in ref — not cleared on dep-change, only on unmount
-      introTimerRef.current = setTimeout(() => setDashboardIntroOpen(true), 600);
-    }
-  }, [
-    sessionLoading,
-    sessionError,
-    projects.isLoading,
-    projects.data,
-    session,
-    pricingModalOpen,
-    onboardingOpen,
-  ]);
-
-  // Clean up intro timer only when the component unmounts
-  useEffect(() => {
-    return () => {
-      if (introTimerRef.current) clearTimeout(introTimerRef.current);
-    };
-  }, []);
 
   const handleChatSubmit = useCallback(async (text: string, mode: DashboardChatMode = "chat") => {
     if (sessionLimitReached) return;
@@ -204,17 +158,11 @@ export default function Home() {
       projectSelectionCallbackRef.current(projectId);
     }
 
-    // Only trigger autoplay demo when:
-    // 1. User hasn't completed the demo before, and
-    // 2. This is the first project they're seeing (no other owned or invited projects).
-    // If they were already working on someone else's project and just created their first own project, skip the demo.
-    const hasCreatedDemoCampaign = session?.user?.demoCampaignCreated;
-    const totalProjectsCount = projects.data?.length ?? 0;
-    const isFirstProjectEver = totalProjectsCount <= 1; // 0 = stale cache before refetch, 1 = only this new project
-    const shouldShowDemo = !hasCreatedDemoCampaign && isFirstProjectEver;
-
-    const targetUrl = shouldShowDemo
-      ? `/project/${projectId}?tab=campaign&autoplay=1&fromOnboarding=1`
+    // First-time users get tangible output before any campaign or tour.
+    const firstProject = (projects.data?.length ?? 0) <= 1;
+    const newJourney = firstProject && !session?.user?.freeCreditsCongratsShown && !session?.user?.demoCampaignCreated;
+    const targetUrl = newJourney
+      ? `/project/${projectId}?tab=generate&firstPost=1`
       : `/project/${projectId}?tab=campaign`;
 
     setTimeout(() => {
@@ -347,10 +295,6 @@ export default function Home() {
           open={onboardingOpen} 
           onProjectCreated={handleProjectCreated}
           onClose={() => setOnboardingOpen(false)}
-        />
-        <DashboardIntroTour
-          isOpen={dashboardIntroOpen}
-          onClose={() => setDashboardIntroOpen(false)}
         />
       </div>
     </div>

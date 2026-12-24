@@ -12,6 +12,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { AUTH_TOKEN_COOKIE_NAME } from "@/constants/common";
 import { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { apiRoutes } from "../routes";
+import { LOW_CREDIT_SESSION_KEY } from "@/lib/low-credit-pricing";
 
 class AuthService {
   /**
@@ -39,6 +40,7 @@ class AuthService {
       sameSite: "lax", // Protect against CSRF
     });
 
+    sessionStorage.removeItem(LOW_CREDIT_SESSION_KEY);
     await queryClient.setQueryData(["session"], res?.data.data);
 
     return res?.data;
@@ -61,6 +63,7 @@ class AuthService {
       sameSite: "lax", // Protect against CSRF
     });
 
+    sessionStorage.removeItem(LOW_CREDIT_SESSION_KEY);
     await queryClient.setQueryData(["session"], res?.data.data);
 
     return res?.data;
@@ -87,6 +90,7 @@ class AuthService {
    */
   async logout(queryClient: QueryClient, router: AppRouterInstance) {
     Cookies.remove(AUTH_TOKEN_COOKIE_NAME);
+    sessionStorage.removeItem(LOW_CREDIT_SESSION_KEY);
     await queryClient.clear();
     router.replace("/");
     return "You have been logged out";

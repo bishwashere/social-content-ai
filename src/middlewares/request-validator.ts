@@ -1,8 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest } from "next/server";
-import { fromError } from "zod-validation-error";
 import { CALL_NEXT_FUNCTION } from "./apply-middleware";
-import { ZodTypeAny } from "zod";
+import { ZodError, ZodTypeAny } from "zod";
 import { sendNextResponse } from "@/lib/send-next-response";
 
 /**
@@ -31,11 +30,12 @@ class RequestValidator {
         req.parsed.body = schema.parse(body);
         return CALL_NEXT_FUNCTION;
       } catch (e) {
-        const message = fromError(e).toString();
+        const message = e instanceof ZodError
+          ? e.issues.map(issue => issue.message).join("; ")
+          : "Invalid request body";
         return sendNextResponse({
           status: 422,
           message,
-          error: e,
         });
       }
     };

@@ -13,44 +13,31 @@ import {
   useManageSubscription,
 } from "@/backend-apis/payment/hooks";
 import { useRouter } from "next/navigation";
-import { useAssignBasicTokens, useSession } from "@/backend-apis/auth/hooks";
-import { useRef, useState } from "react";
+import { useSession } from "@/backend-apis/auth/hooks";
+import { useEffect, useState } from "react";
 import { isSubscriptionExpired } from "@/lib/sub";
 import { cn } from "@/lib/cn";
 
 type Props = {
   open: boolean;
   setOpen: (open: boolean) => void;
-  onSkippedPaywall?: () => void;
+  lowCreditBalance?: number;
   defaultBillingPeriod?: "monthly" | "yearly";
 };
 
-export default function PricingModal({ open, setOpen, onSkippedPaywall, defaultBillingPeriod = "yearly" }: Props) {
+export default function PricingModal({ open, setOpen, lowCreditBalance, defaultBillingPeriod = "yearly" }: Props) {
   const payment = useCreateCheckoutSession();
   const manage = useManageSubscription();
   const router = useRouter();
   const { data } = useSession();
-  const userDismissedRef = useRef(false); // Track if user explicitly closed the modal
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">(defaultBillingPeriod);
 
-  const assignBasicTokens = useAssignBasicTokens();
+  useEffect(() => {
+    if (open) setBillingPeriod(defaultBillingPeriod);
+  }, [open, defaultBillingPeriod]);
 
-  const handleClose = async () => {
-    // Mark that user explicitly dismissed the modal
-    userDismissedRef.current = true;
-    
-    // Assign basic tokens instead of logging out (but congrats message is independent).
-    try {
-      await assignBasicTokens.mutateAsync();
-      localStorage.setItem(`lastOpen__${data?.user?.id}`, Date.now().toString());
-      setOpen(false);
-    } catch (error) {
-      // If assignment fails, just close the modal
-      setOpen(false);
-    } finally {
-      onSkippedPaywall?.();
-    }
-  };
+  // Closing a sales prompt never grants a second free balance.
+  const handleClose = () => setOpen(false);
 
   return (
     <Sheet 
@@ -83,7 +70,7 @@ export default function PricingModal({ open, setOpen, onSkippedPaywall, defaultB
           {/* Header */}
           <SheetHeader className="text-left space-y-3">
             <SheetTitle className="text-2xl sm:text-3xl font-bold leading-tight">
-              Turn ideas into ready-to-post content
+              {lowCreditBalance !== undefined ? `You have ${Math.max(0, lowCreditBalance)} credits left` : "Turn ideas into ready-to-post content"}
             </SheetTitle>
             
             {/* Billing Toggle */}

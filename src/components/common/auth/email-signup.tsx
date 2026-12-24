@@ -12,6 +12,7 @@ import api from "@/backend-apis/axios";
 import Cookies from "js-cookie";
 import { AUTH_TOKEN_COOKIE_NAME } from "@/constants/common";
 import { markEverAuthenticated } from "@/lib/returning-visitor";
+import { LOW_CREDIT_SESSION_KEY } from "@/lib/low-credit-pricing";
 import Link from "next/link";
 
 function message(error: unknown) {
@@ -56,6 +57,7 @@ export function EmailSignup({ onBackClick }: { onBackClick: () => void }) {
       if (!data?.bearerToken) throw new Error("Missing sign-in session");
       Cookies.set(AUTH_TOKEN_COOKIE_NAME, data.bearerToken, { expires: 30, secure: process.env.NODE_ENV === "production", sameSite: "lax" });
       localStorage.setItem("nextpostai_token", data.bearerToken);
+      sessionStorage.removeItem(LOW_CREDIT_SESSION_KEY);
       queryClient.setQueryData(["session"], data);
       markEverAuthenticated();
       setPassword("");

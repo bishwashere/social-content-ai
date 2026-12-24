@@ -1,6 +1,7 @@
 import { InferValidators } from "@/lib/types";
 import { z } from "zod";
 import { commonValidator } from "./common";
+import { ALL_PLATFORM_IDS } from "@/constants/platforms";
 
 /**
  * Zod validation schema for the auth module
@@ -13,6 +14,7 @@ class ProjectValidator {
   });
 
   createChat = z.object({
+    platforms: z.array(z.string().refine(value => ALL_PLATFORM_IDS.some(id => id === value), "Unsupported platform")).min(1).max(ALL_PLATFORM_IDS.length).refine(values => new Set(values).size === values.length, "Select each platform only once").optional(),
     userPrompt: z.string().optional().nullable().nullish().default(""),
     retry: z
       .object({

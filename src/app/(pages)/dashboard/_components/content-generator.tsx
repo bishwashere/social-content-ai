@@ -77,21 +77,7 @@ export function ContentGenerator({ project }: ContentGeneratorProps) {
     }
   }, [generateProjectContent.data, session?.user?.id, tooltipData.data, updateTooltip]);
 
-  // Check if should show onboarding
-  useEffect(() => {
-    if (
-      generateProjectContent.data &&
-      projects.data &&
-      projects.data.length === 1 &&
-      tooltipData.data &&
-      !tooltipData.data.platformIconsOnboarding
-    ) {
-      // Small delay to ensure cards and icons are rendered
-      setTimeout(() => {
-        setShowOnboarding(true);
-      }, 500);
-    }
-  }, [generateProjectContent.data, projects.data, tooltipData.data]);
+  // Platform icon walkthrough is available on demand, never automatically.
 
   const copyToClipboard = useMemo(
     () => (text: string, platform: string) => {

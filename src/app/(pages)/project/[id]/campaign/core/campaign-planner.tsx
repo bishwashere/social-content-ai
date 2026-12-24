@@ -1201,6 +1201,12 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
         </Button>
       )}
 
+      {!showCampaignForm && !demoActive && !showDemoChoiceDialog && !mergedCampaignData?.chatsGroupedByCampaign?.length && (
+        <Button variant="ghost" size="sm" onClick={() => router.push(`/project/${project.id}?tab=campaign&autoplayCampaign=1`)}>
+          Watch a campaign demo
+        </Button>
+      )}
+
       {showCampaignForm && (
         <div
           ref={planCampaignFormRef}

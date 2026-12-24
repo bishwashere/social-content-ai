@@ -8,6 +8,7 @@ import { useGetAllProjects, useGetProjectPulse } from "@/backend-apis/projects/h
 import { Projects as Project } from "@prisma/client";
 import { useGetCampaignPlanner } from "@/backend-apis/campaign-planner/hooks";
 import QuickGenerate from "./_components/quick-generate";
+import { FirstPostOnboarding } from "./_components/first-post-onboarding";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import CampaignPlannerPage from "./campaign/core/campaign-planner";
 import History from "./_components/history";
@@ -180,6 +181,10 @@ function ProjectPage() {
     );
 
   if (!project) return null;
+
+  if (currentTab === "generate" && searchParams.get("firstPost") === "1") {
+    return <FirstPostOnboarding key={project.id} project={project} />;
+  }
 
   return (
     <div className="flex-grow max-w-7xl 2xl:max-w-[90%] mx-auto py-6 px-6 md:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-6 -mt-5 overflow-x-hidden">

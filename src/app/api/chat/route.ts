@@ -80,6 +80,7 @@ export const POST = applyMiddleware(
 
       const chatFromAI = await ai.generateContent({
         userPrompt: body.userPrompt || "",
+        platforms: body.platforms,
         options: body.options,
         projectDescription: body.projectDescription,
         projectName: body.projectName,
@@ -88,7 +89,7 @@ export const POST = applyMiddleware(
         projectRelated: body.projectRelated,
       });
 
-      if (!chatFromAI) {
+      if (!chatFromAI || (body.platforms && body.platforms.some(platform => !((chatFromAI as Record<string, string>)[platform]?.trim())))) {
         return sendNextResponse({
           status: 400,
           message: "Failed to generate chat",
@@ -184,13 +185,14 @@ export const POST = applyMiddleware(
         projectDescription: project.description,
         projectName: project.name,
         userPrompt: body.userPrompt || "",
+        platforms: body.platforms,
         options: body.options,
         retry: body.retry,
         projectId: projectId || "",
         projectRelated: body.projectRelated,
       });
 
-      if (!chatFromAI) {
+      if (!chatFromAI || (body.platforms && body.platforms.some(platform => !((chatFromAI as Record<string, string>)[platform]?.trim())))) {
         return sendNextResponse({
           status: 400,
           message: "Failed to generate chat",
