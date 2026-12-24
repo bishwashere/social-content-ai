@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { safeUser } from "@/lib/email-auth-security";
 import catchApiAsyncError from "@/lib/catch-api-async-error";
 import { mail } from "@/lib/mail";
 import { logEmail } from "@/lib/log-email";
@@ -124,7 +125,7 @@ export const GET = applyMiddleware(
       message: "User Session",
       status: 200,
       data: {
-        user,
+        user: safeUser(user),
         subscription,
         isInternalAdmin: user.email === process.env.PLATFORM_OWNER_REF,
       },

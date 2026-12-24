@@ -15,11 +15,14 @@ import {
 import { useRouter } from "next/navigation";
 import { MoveRight, Lock, Shield, Check } from "lucide-react";
 import { EmailLogin } from "./email-login";
+import { EmailSignup } from "./email-signup";
 import Link from "next/link";
 import { markEverAuthenticated } from "@/lib/returning-visitor";
 
 type Props = {
   triggerClassName?: string;
+  externalOpen?: boolean;
+  onExternalOpenChange?: (open: boolean) => void;
   trigger?: React.ReactNode;
   gotoDashboard?: React.ReactNode;
   buttonText?: string;
@@ -34,6 +37,8 @@ export const PREMIUM_INTENT_KEY = "nextpostai_premium_intent";
 
 const GoogleLoginButton = ({
   triggerClassName,
+  externalOpen,
+  onExternalOpenChange,
   trigger,
   gotoDashboard,
   buttonText = "Start with 100 free credits",
@@ -74,7 +79,7 @@ const GoogleLoginButton = ({
     scope: "profile email",
   });
 
-  const [tab, setTab] = useState<"google" | "email">("google");
+  const [tab, setTab] = useState<"google" | "email" | "signup">("google");
 
   // Always show the trigger button, but conditionally show login dialog or dashboard button
   // This ensures the button is always visible, preventing hydration issues
@@ -82,9 +87,10 @@ const GoogleLoginButton = ({
   
   return (
     <Dialog
-      open={open}
+      open={externalOpen ?? open}
       onOpenChange={(val) => {
         setOpen(val);
+        onExternalOpenChange?.(val);
         if (val) {
           // Store premium intent when dialog opens
           storePremiumIntent();
@@ -113,16 +119,18 @@ const GoogleLoginButton = ({
           )}
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-auto" data-auth-dialog="true">
         <DialogClose />
 
         {tab === "email" ? (
           <EmailLogin onBackClick={() => setTab("google")} />
+        ) : tab === "signup" ? (
+          <EmailSignup onBackClick={() => setTab("google")} />
         ) : (
           <>
             <DialogHeader>
               <DialogDescription className="text-center">
-                Sign in to your account to continue
+                Sign in or create a free account
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-col items-center py-4 gap-2">
@@ -145,6 +153,9 @@ const GoogleLoginButton = ({
                 onClick={() => setTab("email")}
               >
                 Login with Email
+              </Button>
+              <Button variant="outline" className="w-full max-w-sm py-6" onClick={() => setTab("signup")}>
+                Sign up with Email
               </Button>
 
               <div className="mt-6 flex flex-col gap-3">

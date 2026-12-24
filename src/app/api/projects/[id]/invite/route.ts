@@ -96,15 +96,22 @@ export const POST = applyMiddleware(
  */
 export const DELETE = applyMiddleware(
   validateUserAuth({ errorIfNotAuthenticated: true }),
-  catchApiAsyncError(async (_req, params) => {
+  catchApiAsyncError(async (req, params) => {
     const { id: projectId } = (params?.params || {}) as { id: string };
+    // @ts-expect-error - user is attached by authentication middleware
+    const user = req.parsed.user;
+    const project = await prisma.projects.findFirst({
+      where: { id: projectId, OR: [{ userId: user.id }, { invitedUsers: { some: { userId: user.id } } }] },
+      select: { id: true },
+    });
+    if (!project) return sendNextResponse({ status: 403, message: "You do not have access to this project" });
 
     const invitedUsers = await prisma.invitedUser.findMany({
       where: {
         projectId: projectId,
       },
       include: {
-        user: true,
+        user: { select: { id: true, name: true, email: true, avatarUrl: true } },
       },
     });
 

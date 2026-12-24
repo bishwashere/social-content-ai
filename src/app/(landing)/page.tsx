@@ -104,6 +104,7 @@ export default function ModernLanding() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("yearly");
   const [showOfferPopup, setShowOfferPopup] = useState(false);
+  const [showPrimaryAuth, setShowPrimaryAuth] = useState(false);
   /** unset = before client hydration (treat like returning: no urgency UI). */
   const [visitorPromoMode, setVisitorPromoMode] = useState<"unset" | "new" | "returning">("unset");
   const [showSecurityInfo, setShowSecurityInfo] = useState(false);
@@ -242,6 +243,7 @@ export default function ModernLanding() {
   return (
     <>
       <WelcomeOfferPopup
+        onClaim={() => setShowPrimaryAuth(true)}
         externalOpen={showOfferPopup}
         onExternalOpenChange={setShowOfferPopup}
         suppressPromoOffer={!showNewVisitorPromo}
@@ -429,6 +431,8 @@ export default function ModernLanding() {
                   <div className="flex items-center gap-3">
                     <GoogleLoginButton 
                       triggerClassName="glow-button px-8 py-4 text-lg font-semibold rounded-xl text-white flex items-center gap-2"
+                      externalOpen={showPrimaryAuth}
+                      onExternalOpenChange={setShowPrimaryAuth}
                       buttonText={primaryCtaLabel}
                     />
                     {showNewVisitorPromo && (

@@ -871,3 +871,26 @@ model EmailUserClick {
   @@index([userId])
   @@index([template])
 }
+
+// Short-lived email verification challenges, separate from actual user accounts.
+model EmailSignupChallenge {
+  id           String   @id @map("_id")
+  email        String
+  name         String
+  passwordHash String
+  codeHash     String
+  expiresAt    DateTime
+  resendAfter  DateTime
+  attempts     Int      @default(0)
+
+  @@map("email-signup-challenges")
+}
+
+// Fixed-window abuse controls shared by all web server instances.
+model AuthRateLimit {
+  id        String   @id @map("_id")
+  count     Int      @default(1)
+  expiresAt DateTime
+
+  @@map("auth-rate-limits")
+}

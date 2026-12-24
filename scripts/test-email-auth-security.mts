@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { hashPassword, checkPassword, isHashedPassword, normalizeEmail, safeUser, newVerificationCode, verificationDigest, equalString } from "../src/lib/email-auth-security.ts";
+
+const password = "test-only-long-password";
+const one = await hashPassword(password);
+const two = await hashPassword(password);
+assert.notEqual(one, two, "random salt");
+assert(!one.includes(password));
+assert(isHashedPassword(one));
+assert(await checkPassword(password, one));
+assert(!(await checkPassword("wrong", one)));
+assert(await checkPassword(password, password), "legacy login compatibility");
+assert(!(await checkPassword("wrong", password)));
+assert(!(await checkPassword(password, "scrypt-v1$bad$bad")));
+assert.equal(normalizeEmail(" QA@Example.Com "), "qa@example.com");
+process.env.JWT_SECRET = "test-only-secret";
+const code = newVerificationCode();
+assert.match(code, /^\d{8}$/);
+assert.equal(verificationDigest("qa@example.com", code), verificationDigest("qa@example.com", code));
+assert.notEqual(verificationDigest("different@example.com", code), verificationDigest("qa@example.com", code));
+assert(!equalString("short", "longer"));
+assert.deepEqual(safeUser({ name: "QA", password: one, id: "123" }), { name: "QA", id: "123" });
+console.log("Email signup security assertions passed");

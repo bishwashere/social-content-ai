@@ -26,7 +26,7 @@ export const GET = applyMiddleware(
       include: {
         invitedUsers: {
           include: {
-            user: true,
+            user: { select: { id: true, name: true, email: true, avatarUrl: true } },
           },
         },
       },

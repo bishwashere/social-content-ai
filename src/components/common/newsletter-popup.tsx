@@ -21,6 +21,7 @@ export function NewsletterPopup() {
   const showPopup = useCallback(() => {
     if (typeof window === "undefined") return;
     if (session?.user || isLoading) return;
+    if (document.querySelector("[data-auth-dialog]")) return;
     if (sessionStorage.getItem(SESSION_KEY)) return;
     setOpen(true);
     sessionStorage.setItem(SESSION_KEY, "1");

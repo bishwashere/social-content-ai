@@ -7,7 +7,8 @@ import { applyMiddleware } from "@/middlewares/apply-middleware";
 
 import { requestValidator } from "@/middlewares/request-validator";
 import { authValidator, AuthValidatorType } from "@/validators/auth";
-import axios from "axios";
+import { handleNewUserSignup } from "@/lib/new-user-signup";
+import { safeUser } from "@/lib/email-auth-security";
 
 /**
  * Continue with Google, create a new user or update the existing user
@@ -23,6 +24,9 @@ export const POST = applyMiddleware(
     const user = new GoogleOauth(credential);
 
     const userProfile = await user.getUserProfile();
+    if (!userProfile.verified_email || !userProfile.email) {
+      return sendNextResponse({status: 400, message: "Google email must be verified."});
+    }
 
     const existingUser = await prisma.user.findFirst({
       where: { email: userProfile.email },
@@ -62,87 +66,12 @@ export const POST = applyMiddleware(
       });
     }
 
-    if (isNewUser) {
-      console.log(`New user signup: ${savedUser.email}`);
-      
-      // Track referral signup if referral username exists
-      try {
-        const { cookies } = await import("next/headers");
-        const cookieStore = cookies();
-        const referralUsername = cookieStore.get("referral_username")?.value;
-        
-        if (referralUsername) {
-          const partner = await prisma.referralPartner.findUnique({
-            where: { username: referralUsername },
-          });
-          
-          if (partner) {
-            // Check if user already signed up through a referral
-            const existingSignup = await prisma.referralSignup.findUnique({
-              where: { userId: savedUser.id },
-            });
-            
-            if (!existingSignup) {
-              await prisma.referralSignup.create({
-                data: {
-                  referralPartnerId: partner.id,
-                  userId: savedUser.id,
-                },
-              });
-              console.log(`✅ Referral signup tracked for partner: ${partner.name}`);
-            }
-          }
-        }
-      } catch (error) {
-        console.error("❌ Error tracking referral signup:", error);
-      }
-      
-      try {
-        const res = await axios.post(
-          process.env.TRAXN_WORKFLOW_SIGNUP_INBOUND_WEBHOOK_URL as string,
-          {
-            email: savedUser.email,
-            name: savedUser.name,
-          },
-          {
-            headers: {
-              "Content-Type": "application/json",
-            },
-          }
-        );
-        const data = await res.data;
-        console.log("✅ Signup email sent to Traxn successfully:", data);
-      } catch (error) {
-        console.error("❌ Error sending signup email to Traxn:", error);
-      }
+    if (isNewUser) await handleNewUserSignup(savedUser);
 
-      try {
-        const res = await axios.post(
-          process.env.TRAXN_WORKFLOW_ABANDON_INBOUND_WEBHOOK_URL as string,
-          {
-            email: savedUser.email,
-            name: savedUser.name,
-          },
-          {
-            headers: {
-              "Content-Type": "application/json",
-            },
-          }
-        );
-        const data = await res.data;
-        console.log("✅ Abandon email sent to Traxn successfully:", data);
-      } catch (error) {
-        console.error("❌ Error sending abandon email to Traxn:", error);
-      }
-    }
-
-    console.log("🔑 Generating JWT token for user:", savedUser.id);
     const jwt = generateJWT(
       { id: savedUser.id, email: savedUser.email },
       process.env.JWT_SECRET as string
     );
-
-    console.log("📤 Returning response with token:", jwt ? "Yes" : "No", jwt);
 
     const subscription = await prisma.subscription.findMany({
       where: { userId: savedUser.id },
@@ -152,7 +81,7 @@ export const POST = applyMiddleware(
       message: `Welcome, ${userProfile.name}`,
       status: 200,
       data: {
-        user: savedUser,
+        user: safeUser(savedUser),
         bearerToken: jwt,
         subscription,
       },

@@ -3,11 +3,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Gift, Clock, Sparkles, PartyPopper, Zap, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useContinueWithGoogle, useSession } from "@/backend-apis/auth/hooks";
-import { useGoogleLogin } from "@react-oauth/google";
-import { useRouter } from "next/navigation";
+import { useSession } from "@/backend-apis/auth/hooks";
 import confetti from "canvas-confetti";
-import { markEverAuthenticated, isReturningVisitorForOffer } from "@/lib/returning-visitor";
+import { isReturningVisitorForOffer } from "@/lib/returning-visitor";
 
 const SESSION_KEY = "nextpostai_welcome_offer_shown";
 const TIMER_STORAGE_KEY = "nextpostai_cta_timer_start";
@@ -69,6 +67,7 @@ function fireConfetti() {
 }
 
 interface WelcomeOfferPopupProps {
+  onClaim: () => void;
   externalOpen?: boolean;
   onExternalOpenChange?: (open: boolean) => void;
   /** When true, never auto-open or react to external open (returning / repeat visitors). */
@@ -76,6 +75,7 @@ interface WelcomeOfferPopupProps {
 }
 
 export function WelcomeOfferPopup({
+  onClaim,
   externalOpen,
   onExternalOpenChange,
   suppressPromoOffer = false,
@@ -84,25 +84,6 @@ export function WelcomeOfferPopup({
   const [internalOpen, setInternalOpen] = useState(false);
   const [timeLeft, setTimeLeft] = useState(TIMER_DURATION_MS);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const continueWithGoogle = useContinueWithGoogle();
-  const router = useRouter();
-
-  const googleLogin = useGoogleLogin({
-    onSuccess: async (tokenResponse) => {
-      try {
-        const res = await continueWithGoogle.mutateAsync({
-          credential: tokenResponse.access_token,
-        });
-        if (res?.data?.bearerToken) {
-          localStorage.setItem("nextpostai_token", res.data.bearerToken);
-        }
-        markEverAuthenticated();
-        router.replace("/dashboard");
-      } catch {}
-    },
-    scope: "profile email",
-  });
-
   // Returning visitors never see the promo dialog, even if parent toggles externalOpen.
   const open = suppressPromoOffer ? false : internalOpen || (externalOpen ?? false);
 
@@ -124,7 +105,8 @@ export function WelcomeOfferPopup({
 
   const handleClaim = useCallback(() => {
     handleClose();
-  }, [handleClose]);
+    onClaim();
+  }, [handleClose, onClaim]);
 
   // Auto-show after 1 second for non-authenticated users
   useEffect(() => {
@@ -283,10 +265,7 @@ export function WelcomeOfferPopup({
             {/* CTA Buttons */}
             <div className="flex flex-col gap-3">
               <Button
-                onClick={() => {
-                  handleClose();
-                  googleLogin();
-                }}
+                onClick={handleClaim}
                 className="w-full py-6 text-lg font-bold rounded-xl text-white bg-gradient-to-r from-purple-600 via-purple-500 to-cyan-500 hover:from-purple-700 hover:via-purple-600 hover:to-cyan-600 transition-all shadow-lg shadow-purple-500/25 hover:shadow-purple-500/40 cursor-pointer"
               >
                 <Gift className="w-5 h-5 mr-2" />

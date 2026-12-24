@@ -6,6 +6,8 @@ import { applyMiddleware } from "@/middlewares/apply-middleware";
 
 import { requestValidator } from "@/middlewares/request-validator";
 import { authValidator, AuthValidatorType } from "@/validators/auth";
+import { checkPassword, hashPassword, isHashedPassword, normalizeEmail, safeUser } from "@/lib/email-auth-security";
+import { allowAuthAttempt, requestAddress } from "@/lib/email-auth-rate-limit";
 
 /**
  * Continue with Google, create a new user or update the existing user
@@ -18,38 +20,26 @@ export const POST = applyMiddleware(
     const { email, password } = req.parsed
       .body as AuthValidatorType["emailLogin"];
 
-    const user = await prisma.user.findFirst({
-      where: { email },
-    });
+    const canonical = normalizeEmail(email);
+    if (!await allowAuthAttempt("login-ip", requestAddress(req), 100, 60 * 60 * 1000) ||
+        !await allowAuthAttempt("login-email", canonical, 20, 60 * 60 * 1000)) {
+      return sendNextResponse({ status: 429, message: "Too many attempts. Please try again later." });
+    }
+    const user = await prisma.user.findFirst({ where: { email: { equals: canonical, mode: "insensitive" } } });
 
-    if (!user) {
-      return sendNextResponse({
-        status: 400,
-        message: "User not found, please sign up first",
-      });
+    if (!user?.password || !await checkPassword(password, user.password)) {
+      return sendNextResponse({ status: 400, message: "Invalid email or password. Google users can continue with Google." });
+    }
+    if (!isHashedPassword(user.password)) {
+      // Compare-and-set avoids overwriting a concurrent change.
+      await prisma.user.updateMany({ where: { id: user.id, password: user.password }, data: { password: await hashPassword(password) } });
     }
 
-    if (!user.password) {
-      return sendNextResponse({
-        status: 400,
-        message: "Password not set, please sign up or reset password first",
-      });
-    }
-
-    if (user.password !== password) {
-      return sendNextResponse({
-        status: 400,
-        message: "Invalid credentials",
-      });
-    }
-
-    console.log("🔑 Generating JWT token for user:", user.id);
     const jwt = generateJWT(
       { id: user.id, email: user.email },
       process.env.JWT_SECRET as string
     );
 
-    console.log("📤 Returning response with token:", jwt ? "Yes" : "No", jwt);
 
     const subscription = await prisma.subscription.findMany({
       where: { userId: user.id },
@@ -59,7 +49,7 @@ export const POST = applyMiddleware(
       message: `Welcome, ${user.name}`,
       status: 200,
       data: {
-        user: user,
+        user: safeUser(user),
         bearerToken: jwt,
         subscription,
       },
