@@ -230,6 +230,7 @@ export const POST = applyMiddleware(
       const chatName = await ai.generateChatName({
         content: JSON.stringify(cleanedContent),
         prompt: body.userPrompt || "",
+        projectName: project.name,
       });
 
       if (body.retry && body.retry.chatId) {

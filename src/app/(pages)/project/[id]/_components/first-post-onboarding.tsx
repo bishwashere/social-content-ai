@@ -16,13 +16,13 @@ import { useGenerateProjectContent, useGetAllProjectChats } from "@/backend-apis
 import { PLATFORM_IDS, PLATFORM_ICONS, PLATFORM_LABELS, type PlatformId } from "@/constants/platforms";
 import { markFreeCreditsCongratsShown } from "@/server-actions/user-flags";
 import type { GetUserSessionResponse } from "@/backend-apis/auth/types";
+import { FIRST_POST_PROMPT_PREFIX, isFirstPostPrompt } from "@/lib/chat-title";
 
 // TikTok is video-first; its video tools are available after this text-post experience.
 const FIRST_POST_PLATFORMS: PlatformId[] = [
   PLATFORM_IDS.FACEBOOK, PLATFORM_IDS.INSTAGRAM, PLATFORM_IDS.LINKEDIN,
   PLATFORM_IDS.X, PLATFORM_IDS.THREADS, PLATFORM_IDS.REDDIT,
 ];
-const PROMPT_PREFIX = "Create a useful first social post for this project.";
 const label = (platform: PlatformId) => platform === PLATFORM_IDS.X ? "X (Twitter)" : PLATFORM_LABELS[platform];
 
 export function FirstPostOnboarding({ project }: { project: Projects }) {
@@ -33,7 +33,7 @@ export function FirstPostOnboarding({ project }: { project: Projects }) {
   const generate = useGenerateProjectContent();
   const [selection, setSelection] = useState<PlatformId[]>([]);
   const [rewardContinued, setRewardContinued] = useState(false);
-  const priorResult = chats.data?.find(chat => chat.prompt.startsWith(PROMPT_PREFIX));
+  const priorResult = chats.data?.find(chat => isFirstPostPrompt(chat.prompt));
   const result = generate.data ?? priorResult;
   const credits = session?.user?.remainingChatGenerations ?? 0;
   const showReward = !rewardContinued && !session?.user?.freeCreditsCongratsShown && !result;
@@ -64,7 +64,7 @@ export function FirstPostOnboarding({ project }: { project: Projects }) {
       const link = new URL(project.url || "");
       if (link.protocol === "https:" || link.protocol === "http:") website = link.href;
     } catch {}
-    const prompt = `${PROMPT_PREFIX} Give the reader one specific, practical reason to care about the product or its subject, with a concrete useful tip or explanation. Use the supplied project description, be concise and natural, and avoid generic hype or unsupported claims. Do not invent testimonials, personal experiences, metrics, events or features. ${website ? `The actual product website is ${website}; include it where appropriate for the platform. Never invent a link.` : "Do not invent links."}`;
+    const prompt = `${FIRST_POST_PROMPT_PREFIX} Give the reader one specific, practical reason to care about the product or its subject, with a concrete useful tip or explanation. Use the supplied project description, be concise and natural, and avoid generic hype or unsupported claims. Do not invent testimonials, personal experiences, metrics, events or features. ${website ? `The actual product website is ${website}; include it where appropriate for the platform. Never invent a link.` : "Do not invent links."}`;
     await generate.mutateAsync({
       projectId: project.id,
       projectRelated: true,

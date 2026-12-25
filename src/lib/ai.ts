@@ -1,4 +1,5 @@
 import { generateOpenAIText } from "./openai";
+import { generateProjectChatTitle } from "./chat-title";
 import { PLATFORM_CHARACTER_LIMITS, PLATFORMS, prompt } from "./prompt";
 import { GenerateProjectContentProps } from "@/backend-apis/projects/types";
 
@@ -12,22 +13,13 @@ export class AI {
   async generateChatName({
     content,
     prompt,
+    projectName,
   }: {
     content: string;
     prompt?: string;
+    projectName: string;
   }): Promise<string> {
-    const chatNamePrompt = `Generate a short, catchy title (max 5 words) for a social media content based on the following ${
-      prompt ? "prompt" : "content"
-    }:\n\n${
-      prompt || JSON.stringify(content)
-    }\n\nRespond with ONLY the title, nothing else.`;
-
-    try {
-      return await generateOpenAIText(chatNamePrompt);
-    } catch (error) {
-      console.warn("Unable to generate chat name:", error);
-      return "New Chat";
-    }
+    return generateProjectChatTitle({ content, prompt, projectName }, generateOpenAIText);
   }
 
   /**
