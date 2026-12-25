@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import type { PrismaClient } from "@prisma/client";
 
 const derive = promisify(scrypt);
 const PREFIX = "scrypt-v1";
@@ -7,6 +8,30 @@ export const SIGNUP_EXPIRY_MS = 15 * 60 * 1000;
 export const SIGNUP_RESEND_MS = 60 * 1000;
 export const SIGNUP_MAX_ATTEMPTS = 5;
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+// MongoDB's Prisma case-insensitive equality can interpret + and other regex
+// metacharacters in a valid email. New accounts are stored canonicalized, so
+// use unique exact equality first. For legacy mixed-case accounts, use a
+// literal anchored regex and verify the returned email before selecting it.
+export function literalEmailPattern(email: string): string {
+  return "^" + normalizeEmail(email).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+}
+export async function findUserByEmail(db: Pick<PrismaClient, "user">, email: string) {
+  const canonical = normalizeEmail(email);
+  const exact = await db.user.findUnique({ where: { email: canonical } });
+  if (exact) return exact;
+  const raw = await db.user.findRaw({
+    filter: { email: { $regex: literalEmailPattern(canonical), $options: "i" } },
+    options: { projection: { email: 1, _id: 0 }, limit: 2 },
+  });
+  if (!Array.isArray(raw)) throw new Error("Unexpected email lookup result");
+  const matches = raw.filter((record): record is { email: string } =>
+    record !== null && typeof record === "object" && !Array.isArray(record)
+      && typeof record.email === "string" && normalizeEmail(record.email) === canonical
+  );
+  if (matches.length > 1) throw new Error("Ambiguous legacy email");
+  return matches.length === 1 ? db.user.findUnique({ where: { email: matches[0].email } }) : null;
+}
+
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 export function equalString(left: string, right: string) {
   const a = Buffer.from(left);

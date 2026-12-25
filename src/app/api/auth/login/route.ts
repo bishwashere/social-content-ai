@@ -6,7 +6,7 @@ import { applyMiddleware } from "@/middlewares/apply-middleware";
 
 import { requestValidator } from "@/middlewares/request-validator";
 import { authValidator, AuthValidatorType } from "@/validators/auth";
-import { checkPassword, hashPassword, isHashedPassword, normalizeEmail, safeUser } from "@/lib/email-auth-security";
+import { findUserByEmail, checkPassword, hashPassword, isHashedPassword, normalizeEmail, safeUser } from "@/lib/email-auth-security";
 import { allowAuthAttempt, requestAddress } from "@/lib/email-auth-rate-limit";
 
 /**
@@ -25,7 +25,7 @@ export const POST = applyMiddleware(
         !await allowAuthAttempt("login-email", canonical, 20, 60 * 60 * 1000)) {
       return sendNextResponse({ status: 429, message: "Too many attempts. Please try again later." });
     }
-    const user = await prisma.user.findFirst({ where: { email: { equals: canonical, mode: "insensitive" } } });
+    const user = await findUserByEmail(prisma, canonical);
 
     if (!user?.password || !await checkPassword(password, user.password)) {
       return sendNextResponse({ status: 400, message: "Invalid email or password. Google users can continue with Google." });

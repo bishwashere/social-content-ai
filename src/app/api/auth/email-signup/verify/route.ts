@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { generateJWT } from "@/lib/jwt";
 import { sendNextResponse } from "@/lib/send-next-response";
 import { allowAuthAttempt, requestAddress } from "@/lib/email-auth-rate-limit";
-import { digest, equalString, normalizeEmail, safeUser, SIGNUP_MAX_ATTEMPTS, verificationDigest } from "@/lib/email-auth-security";
+import { findUserByEmail, digest, equalString, normalizeEmail, safeUser, SIGNUP_MAX_ATTEMPTS, verificationDigest } from "@/lib/email-auth-security";
 import { handleNewUserSignup } from "@/lib/new-user-signup";
 
 export const runtime = "nodejs";
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     // Consume only the matching active challenge once, even with concurrent requests.
     const consumed = await prisma.emailSignupChallenge.deleteMany({ where: condition });
     if (consumed.count !== 1) return invalid();
-    const existing = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } });
+    const existing = await findUserByEmail(prisma, email);
     if (existing) return sendNextResponse({ status: 409, message: "An account already exists. Sign in instead." });
     let user;
     try {

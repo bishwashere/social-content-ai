@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { mail } from "@/lib/mail";
 import { sendNextResponse } from "@/lib/send-next-response";
 import { allowAuthAttempt, requestAddress } from "@/lib/email-auth-rate-limit";
-import { digest, hashPassword, newVerificationCode, normalizeEmail, SIGNUP_EXPIRY_MS, SIGNUP_RESEND_MS, verificationDigest } from "@/lib/email-auth-security";
+import { findUserByEmail, digest, hashPassword, newVerificationCode, normalizeEmail, SIGNUP_EXPIRY_MS, SIGNUP_RESEND_MS, verificationDigest } from "@/lib/email-auth-security";
 
 export const runtime = "nodejs";
 const schema = z.object({
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
       return sendNextResponse({ status: 429, message: "Too many attempts. Please try again later." });
     }
 
-    const existing = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } });
+    const existing = await findUserByEmail(prisma, email);
     if (existing) return ok();
     const now = new Date();
     const code = newVerificationCode();
