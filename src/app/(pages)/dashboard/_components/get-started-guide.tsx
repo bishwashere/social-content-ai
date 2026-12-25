@@ -5,7 +5,7 @@ import { useGetAllProjects } from "@/backend-apis/projects/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Link2, FileText, Calendar, Target, Shield, Lock, Folder } from "lucide-react";
+import { Link2, FileText, Calendar, Target, Shield, Lock, Folder, Check } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useEffect, useRef } from "react";
 import {
@@ -103,7 +103,7 @@ export function GetStartedGuide() {
 
   // Use API data or fallback to projects data
   const hasScheduledOrPublished = statusData?.hasScheduledOrPublished || false;
-  const _hasPosts = statusData?.hasPosts || false;
+  const hasPosts = statusData?.hasPosts || false;
 
   // Check if user has projects
   const hasProjects = useMemo(() => {
@@ -124,16 +124,20 @@ export function GetStartedGuide() {
     
     const hasNoSocials = !accountsData?.hasProviders;
     const hasNoProjects = !hasProjects;
-    const hasNoPosts = !hasScheduledOrPublished;
+    const hasNoPosts = !hasPosts;
+    const hasNoSchedule = !hasScheduledOrPublished;
     const hasNoCampaigns = !hasCampaigns;
 
-    return hasNoSocials || hasNoProjects || hasNoPosts || hasNoCampaigns;
-  }, [projects.data, projects.isLoading, accountsData, accountsLoading, statusLoading, hasScheduledOrPublished, hasCampaigns, hasProjects]);
+    return hasNoSocials || hasNoProjects || hasNoPosts || hasNoCampaigns || hasNoSchedule;
+  }, [projects.data, projects.isLoading, accountsData, accountsLoading, statusLoading, hasPosts, hasScheduledOrPublished, hasCampaigns, hasProjects]);
 
   // Check if first 2 tasks are completed (connect socials and add project)
   const firstTwoTasksCompleted = useMemo(() => {
     return accountsData?.hasProviders && hasProjects;
   }, [accountsData?.hasProviders, hasProjects]);
+
+  // Users with a saved draft can plan their next posts before connecting socials.
+  const canPlanCampaign = hasProjects && (firstTwoTasksCompleted || hasPosts);
 
   // Calculate visible steps and their numbers
   const visibleSteps = useMemo(() => {
@@ -150,23 +154,22 @@ export function GetStartedGuide() {
     if (!hasScheduledOrPublished) {
       if (hasCampaigns) {
         steps.push({ type: 'schedule_campaign', number: stepNumber++ });
-      } else {
+      } else if (!hasPosts) {
         steps.push({ type: 'create_post', number: stepNumber++ });
       }
     }
     
-    // Only show tasks 3 and 4 if first 2 tasks are completed
+    if (canPlanCampaign && !hasCampaigns) {
+      steps.push({ type: 'campaign', number: stepNumber++ });
+    }
     if (firstTwoTasksCompleted) {
-      if (!hasCampaigns) {
-        steps.push({ type: 'campaign', number: stepNumber++ });
-      }
       if (!hasScheduledOrPublished) {
         steps.push({ type: 'schedule', number: stepNumber++ });
       }
     }
     
     return steps;
-  }, [accountsData?.hasProviders, hasProjects, hasScheduledOrPublished, hasCampaigns, firstTwoTasksCompleted]);
+  }, [accountsData?.hasProviders, hasProjects, hasScheduledOrPublished, hasPosts, hasCampaigns, firstTwoTasksCompleted, canPlanCampaign]);
 
   const handleConnectSocials = () => {
     // Navigate to settings page to connect social accounts
@@ -310,6 +313,17 @@ export function GetStartedGuide() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {hasPosts && (
+            <div className="flex items-center gap-3 mb-5" role="status">
+              <span className="flex-shrink-0 w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center">
+                <Check className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="font-semibold">First post created</h3>
+                <p className="text-sm text-muted-foreground">Your first post is ready. Keep building your content plan.</p>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-[auto_1fr_auto] gap-4 items-start">
             {/* Step 1: Connect Social Media Accounts */}
             {!accountsData?.hasProviders && (
@@ -425,7 +439,7 @@ export function GetStartedGuide() {
             )}
 
             {/* Step 3: Create Your First Post - only when no campaign planner exists */}
-            {!hasScheduledOrPublished && !hasCampaigns && (
+            {!hasPosts && !hasCampaigns && (
               <>
                 <div className="flex-shrink-0 w-8 h-8 rounded-full bg-blue-500 text-white flex items-center justify-center font-bold">
                   {visibleSteps.find(s => s.type === 'create_post')?.number || 3}
@@ -488,8 +502,8 @@ export function GetStartedGuide() {
               </>
             )}
 
-            {/* Step 3: Plan Your Campaign - Only show if first 2 tasks are completed */}
-            {firstTwoTasksCompleted && !hasCampaigns && (
+            {/* Plan a campaign once a draft exists, or the original prerequisites are complete. */}
+            {canPlanCampaign && !hasCampaigns && (
               <>
                 <div className="flex-shrink-0 w-8 h-8 rounded-full bg-blue-500 text-white flex items-center justify-center font-bold">
                   {visibleSteps.find(s => s.type === 'campaign')?.number || 3}

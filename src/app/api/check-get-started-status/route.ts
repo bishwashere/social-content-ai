@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { validateUserAuth } from "@/middlewares/validate-auth";
 import { applyMiddleware } from "@/middlewares/apply-middleware";
 import catchApiAsyncError from "@/lib/catch-api-async-error";
+import { getPostMilestones } from "@/lib/get-started-post-status";
 
 export async function GET(request: NextRequest) {
   return applyMiddleware(
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
           });
         }
 
-        // Check if user has any posts (scheduled or published)
+        // Scheduling and publishing are separate milestones from saving a draft.
         const scheduledPostsCount = await prisma.scheduledPost.count({
           where: {
             projectId: { in: projectIds }
@@ -53,8 +54,17 @@ export async function GET(request: NextRequest) {
           }
         });
 
-        const hasPosts = scheduledPostsCount > 0 || platformPostsCount > 0;
-        const hasScheduledOrPublished = scheduledPostsCount > 0 || platformPostsCount > 0;
+        // Quick Generate and first-post onboarding both persist ProjectChat drafts.
+        // Inspect only projects the authenticated user can access.
+        const savedDrafts = scheduledPostsCount > 0 || platformPostsCount > 0
+          ? []
+          : await prisma.projectChat.findMany({
+              where: { projectId: { in: projectIds } },
+              select: { contents: true },
+            });
+        const { hasPosts, hasScheduledOrPublished } = getPostMilestones(
+          savedDrafts, scheduledPostsCount, platformPostsCount,
+        );
 
         // Check if user has any campaigns
         const campaignsCount = await prisma.campaignPlanner.count({
