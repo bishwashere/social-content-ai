@@ -1,9 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { format } from "date-fns";
-import {
-  scheduleCampaignPosts,
-  scheduleCampaignTasks,
-} from "@/backend-apis/campaign-planner/campaign-scheduling";
+import { scheduleCampaign } from "@/lib/campaign-scheduling-core";
 
 /**
  * Called by the /api/post cron on every tick.
@@ -69,7 +66,7 @@ export async function repeatEndedCampaigns(): Promise<void> {
         name: newName,
         startDate: nextMonthStart,
         platforms: campaign.platforms,
-        autoPostEnabled: campaign.autoPostEnabled,
+        autoPostEnabled: false, // Enable only when the cloned campaign schedules successfully.
         autoPostTime: campaign.autoPostTime ?? null,
         autoPostPlatforms: campaign.autoPostPlatforms,
         blogNewsMetadata: campaign.blogNewsMetadata ?? undefined,
@@ -127,12 +124,7 @@ export async function repeatEndedCampaigns(): Promise<void> {
         platforms: campaign.autoPostPlatforms,
       };
 
-      let result;
-      if (campaign.goal === "Blog News") {
-        result = await scheduleCampaignTasks(scheduleArgs);
-      } else {
-        result = await scheduleCampaignPosts(scheduleArgs);
-      }
+      const result = await scheduleCampaign(scheduleArgs, campaign.goal === "Blog News");
 
       if (result.scheduledCount > 0) {
         console.log(

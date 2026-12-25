@@ -2072,23 +2072,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                       return;
                                     }
 
-                                    // Save the time, timezone, and enable auto-post
-                                    // Ensure we include all required fields from existing metadata
-                                    // Note: webhook should be read from existing metadata, not from state
-                                    // (state is only for new campaigns)
-                                    await updateCampaignData.mutateAsync({
-                                      id: campaign.id,
-                                      autoPostEnabled: true,
-                                      autoPostTime: time,
-                                      autoPostPlatforms: platformsToUse,
-                                      blogNewsMetadata: {
-                                        topics: blogNewsMetadata?.topics || [],
-                                        angles: blogNewsMetadata?.angles || [],
-                                        webhook: blogNewsMetadata?.webhook || "", // Use existing webhook from metadata
-                                        platforms: platformsToUse,
-                                        timezone: selectedTimezone,
-                                      },
-                                    });
+                                    // The server enables Auto Post only after scheduling succeeds atomically.
                                     // Schedule tasks instead of posts
                                     scheduleCampaignTasks.mutate(
                                       {
@@ -2127,13 +2111,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                       return;
                                     }
 
-                                    // Save the time and enable auto-post
-                                    await updateCampaignData.mutateAsync({
-                                      id: campaign.id,
-                                      autoPostEnabled: true,
-                                      autoPostTime: time,
-                                      autoPostPlatforms: platformsToUse,
-                                    });
+                                    // The server enables Auto Post only after scheduling succeeds atomically.
                                     // Schedule posts
                                     scheduleCampaignPosts.mutate(
                                       {
