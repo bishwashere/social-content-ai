@@ -8,16 +8,16 @@ const code = ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
 }}).outputText;
 
-function setup({ credits = 5, blog = false, missingProvider = false, missingMedia = false, failWrite = false, starter = true } = {}) {
+function setup({ credits = 5, blog = false, missingProvider = false, missingMedia = false, failWrite = false, starter = true, goal, incompleteCustom = false, wrongConnectedProject = false, unavailableFeed = false, multipleProviders = false, expiredProvider = false } = {}) {
   const tomorrow = new Date(Date.now() + 2 * 86400000);
   let state = {
     credits, rows: [],
     campaign: {
       id: "demo", projectId: "project", name: "Test", startDate: tomorrow,
-      goal: blog ? "Blog News" : "Marketing", platforms: ["facebook", "instagram"],
+      goal: goal || (blog ? "Blog News" : "Marketing"), platforms: goal === "Connected Data" ? ["facebook","linkedin"] : ["facebook","instagram"],
       isStarterCampaign: starter, autoPostEnabled: false,
       blogNewsMetadata: blog ? { topics: ["Test"], angles: ["One"], webhook: "https://example.test", productRelated: true } : null,
-      chats: [{ day: 1, status: "GENERATED", contents: { facebook: "test", instagram: "test" }, media: missingMedia ? {} : { instagram: "image" } }],
+      chats: [{ day: 1, status: incompleteCustom||goal==="Connected Data" ? "PENDING" : "GENERATED", contents: incompleteCustom ? {} : { facebook: "test", instagram: "test",linkedin:"old snapshot" }, media: missingMedia ? {} : { instagram: "image" } }],
     },
   };
   const effects = [];
@@ -25,7 +25,10 @@ function setup({ credits = 5, blog = false, missingProvider = false, missingMedi
     async $transaction(fn) {
       const draft = structuredClone(state);
       const tx = {
-        projects: { findFirst: async ({where}) => where.id === draft.campaign.projectId && where.OR[0].userId === "user" ? {id:where.id} : null },
+        projects: {
+          findFirst: async ({where}) => where.id === draft.campaign.projectId && where.OR[0].userId === "user" ? {id:where.id} : null,
+          findUnique: async () => ({url:wrongConnectedProject?"https://example.test":"https://www.remoteworkfromanywhere.com"}),
+        },
         campaignPlanner: {
           findFirst: async ({where}) => where.projectId === draft.campaign.projectId && where.id === draft.campaign.id ? draft.campaign : null,
           update: async ({data}) => { effects.push("enable"); Object.assign(draft.campaign, data); },
@@ -39,6 +42,7 @@ function setup({ credits = 5, blog = false, missingProvider = false, missingMedi
         },
         projectToOAuthProvider: {
           findFirst: async ({where}) => missingProvider && where.oauthProvider.platform === "instagram" ? null : {oauthProviderId: where.oauthProvider.platform},
+          findMany: async ({where}) => missingProvider ? [] : Array.from({length:multipleProviders?2:1},(_,i)=>({oauthProviderId:where.oauthProvider.platform+i,oauthProvider:{expiresAt:expiredProvider?Date.now()-10:null}})),
         },
         scheduledPost: {
           findMany: async ({where}) => draft.rows.filter(row => row.projectId === where.projectId && row.status === where.status),
@@ -57,16 +61,19 @@ function setup({ credits = 5, blog = false, missingProvider = false, missingMedi
   };
   const exported = {};
   vm.runInNewContext(code, {
-    Date, Intl, console: { error() {}, log() {} }, exports: exported,
+    Date, Intl, URL, console: { error() {}, log() {} }, exports: exported,
     require(id) {
       if (id === "server-only") return {};
       if (id === "@/constants/common") return { INVITED_USER_ROLES: { EDITOR: "editor" } };
       if (id === "@/lib/prisma") return {prisma};
       if (id === "@/constants/platforms") return { PLATFORM_IDS: { X: "x", INSTAGRAM: "instagram" } };
+      if (id === "@/lib/campaign-sources") return {CONNECTED_DATA_GOAL:"Connected Data", CUSTOM_TOPICS_GOAL:"Custom Topics",CONNECTED_DATA_PLATFORMS:["facebook","linkedin"],REMOTE_JOBS_SOURCE:"remote-work-from-anywhere"};
+      if (id === "@/lib/connected-job-source") return {fetchConnectedJobs:async()=>{if(unavailableFeed)throw Error("feed offline");return [];}};
+
       throw new Error("Unexpected module: " + id);
     },
   });
-  const args = {campaignId:"demo", projectId:"project", userId:"user", autoPostTime:"12:00", timezone:"UTC", platforms:["facebook","instagram"]};
+  const args = {campaignId:"demo", projectId:"project", userId:"user", autoPostTime:"12:00", timezone:"UTC", platforms:goal==="Connected Data"?["facebook","linkedin"]:["facebook","instagram"]};
   return { run: (overrides = {}) => exported.scheduleCampaign({...args, ...overrides}, blog),
     state: () => structuredClone(state), effects };
 }
@@ -117,6 +124,25 @@ function setup({ credits = 5, blog = false, missingProvider = false, missingMedi
   const wrongProject = setup();
   assert.equal((await wrongProject.run({projectId:"other"})).success,false);
   assert.equal(wrongProject.state().rows.length,0);
+  const connection=setup({goal:"Connected Data",credits:0});
+  assert.equal((await connection.run()).success,true);
+  const connectedRows=connection.state().rows;
+  assert.equal(connectedRows.length,2);
+  assert(connectedRows.every(r=>r.content===""&&r.meta.source==="remote-work-from-anywhere"));
+  assert.equal(connection.state().credits,0);
+  assert.equal((await connection.run()).success,true);
+  assert.equal(connection.state().rows.length,2);
+  for(const opts of [{wrongConnectedProject:true},{unavailableFeed:true}]){
+    const s=setup({goal:"Connected Data",...opts});const before=s.state();
+    assert.equal((await s.run()).success,false);assert.deepEqual(s.state(),before);
+  }
+  const unsupported=setup({goal:"Connected Data"});
+  assert.equal((await unsupported.run({platforms:["facebook","instagram"]})).success,false);
+  for(const opts of [{multipleProviders:true},{expiredProvider:true}]){
+    const s=setup({goal:"Connected Data",...opts});assert.equal((await s.run()).success,false);assert.equal(s.state().rows.length,0);
+  }
+  const incomplete=setup({goal:"Custom Topics",incompleteCustom:true});
+  assert.equal((await incomplete.run()).success,false);assert.equal(incomplete.state().rows.length,0);
   // The public action must use the signed cookie identity, not a supplied user ID.
   const actionSource = fs.readFileSync("src/backend-apis/campaign-planner/campaign-scheduling.ts", "utf8");
   const actionCode = ts.transpileModule(actionSource, { compilerOptions: {

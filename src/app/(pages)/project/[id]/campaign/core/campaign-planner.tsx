@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { campaignPlanner } from "@/lib/campaign-planner";
+import { CAMPAIGN_SOURCE_GROUPS, CONNECTED_DATA_GOAL, CONNECTED_DATA_PLATFORMS, customTopicsPlan, connectedDataPlan, campaignGoalLabel, isSourceSpecificGoal } from "@/lib/campaign-sources";
+import { getCampaignChats } from "@/backend-apis/campaign-planner/campaign-queries";
 import sleep from "@/lib/sleep";
 import { Calendar, ChevronDown, ChevronsUpDown, ChevronUp, Clock, CopyIcon, HelpCircle, Loader2, Pencil, RefreshCw, Settings, Sparkles, Trash, VideoIcon, Wand2, X } from "lucide-react";
 import { useSession } from "@/backend-apis/auth/hooks";
@@ -160,6 +162,8 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
   const [productRelated, setProductRelated] = useState(true);
   const [topics, setTopics] = useState<string[]>([]);
   const [topicInput, setTopicInput] = useState<string>("");
+  const [customTopicLines, setCustomTopicLines] = useState("");
+  const [connectedDays, setConnectedDays] = useState(14);
   const [selectedAngles, setSelectedAngles] = useState<string[]>([]);
   const [webhook, setWebhook] = useState<string>("");
   const [isCalenderOpen, setIsCalenderOpen] = useState<string[]>([]);   // array of ids
@@ -791,7 +795,8 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
   }, [campaignPlannerData.data, oldCampaignsData.data, showOldCampaigns, loadedChats]);
 
   const prefillPlanFormFromCampaign = useCallback(
-    (campaign: {
+    async (campaign: {
+      id?: string;
       name: string;
       goal: string;
       targetAudience: string;
@@ -820,7 +825,22 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
         productRelated?: boolean;
       } | null;
 
-      if (goalEntry.id === "blog-news") {
+      if (goalEntry.id === "custom-topics" || goalEntry.id === "connected-data") {
+        if (!campaign.id) { toast.error("Unable to load the original daily topics."); return; }
+        const result = await getCampaignChats(campaign.id);
+        const chats = result?.chats;
+        if (!Array.isArray(chats) || !chats.length) { toast.error("Unable to load the original daily topics."); return; }
+        if (goalEntry.id === "custom-topics") {
+          setCustomTopicLines([...chats].sort((a,b)=>a.day-b.day).map(c=>c.title || "").join("\n"));
+        } else {
+          setConnectedDays(chats.length);
+          setSelectedPlatforms(campaign.platforms.filter((p:string) => CONNECTED_DATA_PLATFORMS.includes(p as any)));
+        }
+        setProductRelated(false);
+        setTopics([]);
+        setSelectedAngles([]);
+        setWebhook("");
+      } else if (goalEntry.id === "blog-news") {
         setTopics(meta?.topics?.length ? [...meta.topics] : []);
         setSelectedAngles(meta?.angles?.length ? [...meta.angles] : []);
         setWebhook(meta?.webhook ?? "");
@@ -848,6 +868,8 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
       return;
     }
 
+    if (!selectedPlatforms.length) { toast.error("Choose at least one platform."); return; }
+
     // Validate Blog News specific fields
     if (selectedGoal === "blog-news") {
       if (topics.length === 0) {
@@ -869,14 +891,18 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
       toast.error("Failed to find plan");
       return;
     }
-    const intensityPlan = selectedCampaignPlanner.intensityPlans[selectedTargetAudience - 1];
+    let intensityPlan = selectedCampaignPlanner.intensityPlans[selectedTargetAudience - 1];
+    try {
+      if(selectedGoal === "custom-topics") intensityPlan = customTopicsPlan(customTopicLines);
+      if(selectedGoal === "connected-data") intensityPlan = connectedDataPlan(connectedDays);
+    } catch(e) { toast.error(e instanceof Error ? e.message : "Invalid daily plan"); return; }
     if (!intensityPlan) {
       toast.error("Invalid audience level selected for this goal.");
       return;
     }
 
     // For Blog News, we don't need coins since we're not generating content
-    if (selectedGoal !== "blog-news") {
+    if (selectedGoal !== "blog-news" && selectedGoal !== "connected-data") {
       // Coins needed = platforms × total days (1 coin per platform per day)
       const totalDays = intensityPlan.data.length;
       const totalCoins = selectedPlatforms.length * totalDays;
@@ -937,7 +963,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
       setLoadedChats({});
 
       // Auto-generate content for every day (non-Blog News campaigns only)
-      if (selectedGoal !== "blog-news" && d?.chats && d.chats.length > 0) {
+      if (selectedGoal !== "blog-news" && selectedGoal !== "connected-data" && d?.chats && d.chats.length > 0) {
         const sortedChats = [...d.chats].sort((a, b) => a.day - b.day);
         for (const chat of sortedChats) {
           const result = await generateChat(projectId as string, d.id, chat.day, chat.title);
@@ -955,16 +981,16 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
   ): Promise<{ insufficientCoins: boolean }> => {
     setChatLoading({ campaignId: campaignId, day: day });
     try {
-      const { success, message, insufficientCoins } = await generate.mutateAsync({
+      const result = await generate.mutateAsync({
         projectId: projectId,
         id: campaignId,
         prompt: getPrompt(`Day: ${day} Title: ${title}`),
         day: day,
         productRelated
       });
-      if (!success) {
-        toast.error(message || "Failed to generate campaign chat");
-        if (insufficientCoins) {
+      if (!result.success) {
+        toast.error(result.message || "Failed to generate campaign chat");
+        if (result.insufficientCoins) {
           handleCoinsFinished();
           setChatLoading(null);
           return { insufficientCoins: true };
@@ -1218,12 +1244,17 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
               <Input data-campaign-demo="name-input" type="text" name="name" value={name} onChange={(e) => setName(e.target.value)} required />
             </div>
 
-            <h2 className="text-xl font-semibold mb-2 text-foreground">Select a goal:</h2>
+            <h2 className="text-xl font-semibold mb-2 text-foreground">Choose a campaign type:</h2>
             <RadioGroup
-              className="flex flex-row gap-4 flex-wrap"
+              className="grid gap-3"
               value={selectedGoal || ""}
               onValueChange={(value) => {
                 setSelectedGoal(value);
+                if(value === "connected-data"){
+                  setSelectedPlatforms(prev => prev.filter(p=>CONNECTED_DATA_PLATFORMS.includes(p as any)).length ? prev.filter(p=>CONNECTED_DATA_PLATFORMS.includes(p as any)) : [...CONNECTED_DATA_PLATFORMS]);
+                  setProductRelated(false);
+                }
+                if(value === "custom-topics") setProductRelated(false);
                 // Reset topics, angles, and webhook when goal changes
                 if (value !== "blog-news") {
                   setTopics([]);
@@ -1232,18 +1263,26 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                 }
               }}
             >
-              {campaignPlanner.map(goal => (
-                <div className="flex items-center space-x-2" key={goal.id}>
-                  <RadioGroupItem value={goal.id} id={goal.id} />
-                  <Label data-campaign-demo-goal={goal.id} htmlFor={goal.id}>{goal.goal}</Label>
-                </div>
+              {CAMPAIGN_SOURCE_GROUPS.map(group => (
+                <section key={group.id} className="rounded-xl border border-border p-3 space-y-2">
+                  {group.goalIds.length > 1 ? <div className="font-semibold">{group.label}</div> : null}
+                  <div className="flex gap-2 flex-wrap">
+                    {campaignPlanner.filter(goal => (group.goalIds as readonly string[]).includes(goal.id)).map(goal => (
+                      <div className="flex items-center space-x-2" key={goal.id}>
+                        <RadioGroupItem value={goal.id} id={goal.id} />
+                        <Label data-campaign-demo-goal={goal.id} htmlFor={goal.id}>{group.goalIds.length===1?group.label:goal.goal}</Label>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{group.description}</p>
+                </section>
               ))}
             </RadioGroup>
 
             <div className="space-y-2">
               <h2 className="text-xl font-semibold mb-2 text-foreground">Select Platforms:</h2>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                {PLATFORMS.map((p) => (
+                {PLATFORMS.filter(p=>selectedGoal!=="connected-data" || CONNECTED_DATA_PLATFORMS.includes(p.key as any)).map((p) => (
                   <label
                     key={p.key}
                     data-campaign-demo-platform={p.key}
@@ -1272,10 +1311,28 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
               </div>
             </div>
 
+            {selectedGoal === "custom-topics" && (
+              <div className="space-y-2">
+                <Label htmlFor="daily-custom-topics">One topic per day (1–30 days)</Label>
+                <textarea id="daily-custom-topics" className="w-full min-h-[160px] rounded-md border border-input bg-background p-3 text-sm" value={customTopicLines} onChange={e=>setCustomTopicLines(e.target.value)} placeholder={"Git commits that tell a story\nDebugging with reproducible tests\nHow to write a clear API error"} />
+                <p className="text-xs text-muted-foreground">A useful mini lesson or discussion on each topic. The posts are generated for your review, not automatically published. Include any accurate event invitation on its intended day.</p>
+              </div>
+            )}
+            {selectedGoal === "connected-data" && (
+              <div className="space-y-2 rounded-xl border p-3">
+                <p className="font-semibold">Source: RemoteWorkFromAnywhere jobs</p>
+                <p className="text-sm text-muted-foreground">Available in the matching RemoteWorkFromAnywhere project. Each scheduled day selects a recent, visible job at publish time, retains the listed location, and skips when no suitable new listing is available. Facebook and LinkedIn only.</p>
+                <Label htmlFor="connected-data-days">Daily posts / days</Label>
+                <Input id="connected-data-days" type="number" min={1} max={30} value={connectedDays} onChange={e=>setConnectedDays(Number(e.target.value))}/>
+                <p className="text-xs text-muted-foreground">No AI generation or fabricated vacancies. No posts run until you explicitly turn on Auto Post.</p>
+              </div>
+            )}
+
             {selectedGoal === "blog-news" && (
               <>
+                <p className="rounded-xl border p-3 text-sm text-muted-foreground">Source: relevant Reddit and Hacker News posts. We use the source to write an original blog article, send it to your chosen publishing webhook, then share the returned article link. The publishing destination is not the topic source.</p>
                 <div className="space-y-2">
-                  <h2 className="text-xl font-semibold mb-2 text-foreground">Topic:</h2>
+                  <h2 className="text-xl font-semibold mb-2 text-foreground">Topics:</h2>
                   <div className="flex flex-col gap-2">
                     <div className="flex gap-2">
                       <Input
@@ -1376,7 +1433,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
 
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-xl font-semibold mb-2 text-foreground">Webhook:</h2>
+                    <h2 className="text-xl font-semibold mb-2 text-foreground">Publishing destination (webhook):</h2>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" />
@@ -1425,13 +1482,13 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                       // Store the raw value as entered by user
                       setWebhook(e.target.value);
                     }}
-                    placeholder="https://example.com/api/webhook/receive"
+                    placeholder="https://example.com/ideas/receive"
                   />
                 </div>
               </>
             )}
 
-            <div className="space-y-2">
+            {selectedGoal !== "custom-topics" && selectedGoal !== "connected-data" && <div className="space-y-2">
               <h2 className="text-xl font-semibold text-foreground">Target Audience:</h2>
               <div className="overflow-x-auto pt-3 pb-2 w-full">
                 <Slider
@@ -1451,9 +1508,9 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                   <span>Aggressive</span>
                 </div>
               </div>
-            </div>
+            </div>}
 
-            <div className="flex items-center space-x-2">
+            {selectedGoal !== "custom-topics" && selectedGoal !== "connected-data" && <div className="flex items-center space-x-2">
               <Switch
                 checked={productRelated}
                 onCheckedChange={(checked) => setProductRelated(checked as boolean)}
@@ -1464,7 +1521,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
               >
                 Related to product
               </label>
-            </div>
+            </div>}
 
             {/* Cost estimator — shown once goal + platforms are chosen */}
             {selectedGoal && selectedPlatforms.length > 0 && (() => {
@@ -1481,9 +1538,13 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                   </div>
                 );
               }
+              if (selectedGoal === "connected-data") {
+                return <p className="rounded-xl border p-3 text-sm text-muted-foreground">Connected Data uses the source records directly; no AI generation coins are required.</p>;
+              }
               const plan = campaignPlanner.find(g => g.id === selectedGoal);
               if (!plan) return null;
-              const intensityPlan = plan.intensityPlans[selectedTargetAudience - 1];
+              let intensityPlan = plan.intensityPlans[selectedTargetAudience - 1];
+              try {if(selectedGoal==="custom-topics") intensityPlan=customTopicsPlan(customTopicLines);}catch{return null;}
               if (!intensityPlan) return null;
               const totalDays = intensityPlan.data.length;
               const totalCoins = selectedPlatforms.length * totalDays;
@@ -1542,7 +1603,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
               onClick={onGenerate}
             >
               <Image src="/flash.png" width={24} height={24} className="h-5 w-5 mr-1" alt="Thunder" />
-              Generate Campaign
+              {selectedGoal === "connected-data" ? "Create Draft" : "Generate Campaign"}
             </Button>
           </div>
 
@@ -1693,7 +1754,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                           <div className="hidden sm:block" onClick={(e) => e.stopPropagation()}>
                             <ViewCampaignDetails campaign={campaign} />
                           </div>
-                          <p className="text-sm max-md:hidden">• {campaign.goal}</p>
+                          <p className="text-sm max-md:hidden">• {campaignGoalLabel(campaign.goal)}</p>
                           <p className="text-sm max-md:hidden">• {campaign.targetAudience}</p>
                           <p className="text-sm">•&nbsp;
                             {campaign.startDate ? `Starts ${new Date(campaign.startDate).toLocaleDateString("en-US", {
@@ -1776,7 +1837,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                       if (!session?.user?.id) return;
 
                                       // Initialize selected platforms
-                                      const platformsToCheck =
+                                      const platformsToCheck: string[] =
                                         campaign.autoPostPlatforms && campaign.autoPostPlatforms.length > 0
                                           ? campaign.autoPostPlatforms
                                           : campaign.platforms;
@@ -2144,7 +2205,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                 }}
                               />
                               {/* Blog News uses the scheduled pipeline per day, not bulk social generateChat */}
-                              {campaign.goal !== "Blog News" && !hasGeneratedContent && (
+                              {campaign.goal !== "Blog News" && !isSourceSpecificGoal(campaign.goal) && !hasGeneratedContent && (
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -2359,7 +2420,9 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                             // Regular campaign buttons
                                             <>
                                               {
-                                                timeline.status === "PENDING" ?
+                                                timeline.status === "PENDING" && campaign.goal === CONNECTED_DATA_GOAL ? (
+                                                  <span className="text-xs text-muted-foreground">Fetched at publish time</span>
+                                                ) : timeline.status === "PENDING" ?
                                                   <Button
                                                     variant="outline"
                                                     size="sm"
@@ -2377,7 +2440,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                                   >
                                                     <Sparkles className="h-4 w-4" />
                                                   </Button>
-                                                  :
+                                                  : campaign.goal === CONNECTED_DATA_GOAL ? null :
                                                   <CampaignVideoButton projectId={projectId as string} campaign={campaign!} timeline={timeline!} />
                                               }
                                             </>
@@ -2385,8 +2448,15 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                                         </div>
                                       </div>
                                       <DialogContent className="grid md:grid-cols-2 gap-4 max-h-[80vh] overflow-y-auto sm:max-w-[90vw] lg:max-w-[1000px] p-5 sm:p-8 scrollbar-none">
-                                        {/* Blog display for Blog News campaigns */}
-                                        {campaign.goal === "Blog News" ? (
+                                        {/* Connected data is materialized from the verified live source and is read-only here. */}
+                                        {campaign.goal === CONNECTED_DATA_GOAL ? (
+                                          <div className="md:col-span-2 space-y-3">
+                                            <DialogTitle>RemoteWorkFromAnywhere · Day {timeline.day}</DialogTitle>
+                                            <p className="text-sm text-muted-foreground">A fresh, eligible listing is selected at the scheduled time. No generated or edited job claims.</p>
+                                            {Object.entries((timeline.contents || {}) as Record<string,string>).filter(([,value])=>!!value).map(([platform,value])=><Card key={platform}><CardHeader><CardTitle>{platform}</CardTitle></CardHeader><CardContent><p className="whitespace-pre-wrap text-sm">{value}</p></CardContent></Card>)}
+                                            {Object.keys(timeline.contents||{}).length===0&&<p>Waiting for a fresh source record.</p>}
+                                          </div>
+                                        ) : campaign.goal === "Blog News" ? (
                                           <BlogNewsDayContent 
                                             campaignId={campaign.id}
                                             day={timeline.day}
@@ -3265,7 +3335,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                               disabled={updateCampaignData.isPending}
                             />
                           </div>
-                          {campaign.goal !== "Blog News" && (
+                          {campaign.goal !== "Blog News" && !isSourceSpecificGoal(campaign.goal) && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -3322,7 +3392,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                             </Button>
                           )}
                         </div>
-                        <div
+                        {!isSourceSpecificGoal(campaign.goal) && <div
                           onClick={(e) => e.stopPropagation()}
                           className="flex items-center justify-center gap-2 border rounded-md px-3 py-1.5"
                         >
@@ -3338,7 +3408,7 @@ export default function CampaignPlannerPage({ project, analyticsEligible = false
                             disabled={updateCampaignData.isPending}
                           />
                           <Label className="text-xs cursor-pointer">Repeat next month</Label>
-                        </div>
+                        </div>}
                         {(campaign.autoPostEnabled || hasScheduledPosts) && (
                           <div
                             onClick={(e) => e.stopPropagation()}

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { OauthPlatform, Prisma } from "@prisma/client";
 import { PLATFORM_IDS } from "@/constants/platforms";
 import { INVITED_USER_ROLES } from "@/constants/common";
+import { CONNECTED_DATA_GOAL, CUSTOM_TOPICS_GOAL, CONNECTED_DATA_PLATFORMS, REMOTE_JOBS_SOURCE } from "@/lib/campaign-sources";
+import { fetchConnectedJobs } from "@/lib/connected-job-source";
 
 // Helper to convert local time in user's selected timezone to UTC
 // The user explicitly selects their timezone in the UI, so we have precise information
@@ -79,7 +81,19 @@ export async function scheduleCampaign(args: ScheduleArgs, blog: boolean): Promi
       if (!campaign) throw new Error("Campaign not found");
       if (!campaign.startDate) throw new Error("Campaign must have a start date");
       if (blog !== (campaign.goal === "Blog News")) throw new Error("Incorrect scheduling type for this campaign");
+      const connected = campaign.goal === CONNECTED_DATA_GOAL;
+      const custom = campaign.goal === CUSTOM_TOPICS_GOAL;
       const metadata = campaign.blogNewsMetadata as BlogMetadata | null;
+      if (connected) {
+        const sourceProject = await tx.projects.findUnique({where:{id:projectId},select:{url:true}});
+        let host = "";
+        const raw = sourceProject?.url?.trim() || "";
+        try { host = new URL(raw.includes("://")?raw:"https://"+raw).hostname.toLowerCase(); } catch {}
+        if (!["remoteworkfromanywhere.com","www.remoteworkfromanywhere.com"].includes(host)) throw new Error("The connected jobs feed is available only for the matching RemoteWorkFromAnywhere project.");
+        // Verify the fixed source exists before enabling the scheduler.
+        // The feed may legitimately have zero listings today.
+        try { await fetchConnectedJobs(); } catch { throw new Error("The RemoteWorkFromAnywhere feed is not available yet. No scheduled posts were created."); }
+      }
       if (blog && !metadata) throw new Error("Blog News metadata not found");
 
       const selectedPlatforms = [...new Map(
@@ -87,6 +101,8 @@ export async function scheduleCampaign(args: ScheduleArgs, blog: boolean): Promi
           .map(platform => [platform === "x" ? "twitter" : platform, platform])
       ).values()];
       if (!selectedPlatforms.length) throw new Error("Please select at least one platform");
+      if (connected && selectedPlatforms.some(p=>!CONNECTED_DATA_PLATFORMS.includes(p as any))) throw new Error("The connected jobs feed supports Facebook and LinkedIn only.");
+      if ((connected || custom) && selectedPlatforms.some(p=>!campaign.platforms.includes(p))) throw new Error("Choose only platforms originally selected for this campaign.");
       const timezoneToUse = timezone || (blog ? metadata?.timezone : undefined) || "UTC";
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(autoPostTime)) throw new Error("Invalid auto-post time");
       const [hours, minutes] = autoPostTime.split(":").map(Number);
@@ -94,7 +110,7 @@ export async function scheduleCampaign(args: ScheduleArgs, blog: boolean): Promi
 
       // Preserve the existing starter pricing rule; fail before any queue writes.
       const generatedDays = campaign.chats.filter(c => c.status === "GENERATED").length;
-      const coinsToCharge = campaign.isStarterCampaign ? generatedDays * campaign.platforms.length : 0;
+      const coinsToCharge = campaign.isStarterCampaign && !connected ? generatedDays * campaign.platforms.length : 0;
       if (campaign.isStarterCampaign && !userId) throw new Error("Sign in to schedule your starter campaign");
       if (coinsToCharge > 0 && userId) {
         const user = await tx.user.findUnique({
@@ -111,12 +127,22 @@ export async function scheduleCampaign(args: ScheduleArgs, blog: boolean): Promi
       if (!blog) {
         for (const platform of selectedPlatforms) {
           const platformName = platform === PLATFORM_IDS.X ? "twitter" : platform;
-          const provider = await tx.projectToOAuthProvider.findFirst({
-            where: { projectId, oauthProvider: { platform: platformName as OauthPlatform } },
-            select: { oauthProviderId: true },
-          });
-          if (!provider) throw new Error(`No OAuth provider mapped. Please connect your ${platform} account in project settings.`);
-          providers.set(platformName, provider.oauthProviderId);
+          const where = { projectId, oauthProvider: { platform: platformName as OauthPlatform } };
+          if (connected || custom) {
+            const matches = await tx.projectToOAuthProvider.findMany({
+              where,select:{oauthProviderId:true,oauthProvider:{select:{expiresAt:true}}},take:2,
+            });
+            if(matches.length!==1) throw new Error(`Select exactly one mapped ${platform} destination in project settings.`);
+            const provider=matches[0];
+            if(provider.oauthProvider?.expiresAt && (platformName==="linkedin" || provider.oauthProvider.expiresAt>1e12) && provider.oauthProvider.expiresAt<=Date.now()) {
+              throw new Error(`Your ${platform} connection has expired. Reconnect it before scheduling this campaign.`);
+            }
+            providers.set(platformName,provider.oauthProviderId);
+          } else {
+            const provider = await tx.projectToOAuthProvider.findFirst({where, select:{oauthProviderId:true}});
+            if (!provider) throw new Error(`No OAuth provider mapped. Please connect your ${platform} account in project settings.`);
+            providers.set(platformName, provider.oauthProviderId);
+          }
         }
       }
 
@@ -147,14 +173,17 @@ export async function scheduleCampaign(args: ScheduleArgs, blog: boolean): Promi
         for (const platform of selectedPlatforms) {
           const platformName = platform === PLATFORM_IDS.X ? "twitter" : platform;
           const platformMedia = media[platform] || media[platformName];
+          if (custom && (chat.status !== "GENERATED" || !(contents[platform] || contents[platformName])?.trim())) {
+            throw new Error("Generate and review each custom-topic post before scheduling it.");
+          }
           if (platform === PLATFORM_IDS.INSTAGRAM && !platformMedia) {
             throw new Error(`Instagram post for day ${chat.day} needs an image. Please generate or upload one first.`);
           }
           rows.push({
-            projectId, platform: platformName, content: contents[platform] || contents[platformName] || "",
+            projectId, platform: platformName, content: connected ? "" : contents[platform] || contents[platformName] || "",
             date, status: "pending", oauthProviderId: providers.get(platformName)!,
-            ...(platformMedia ? { media: platformMedia } : {}),
-            meta: { campaignId, campaignName: campaign.name || "", day: chat.day, source: "campaign", timezone: timezoneToUse, localTime: autoPostTime },
+            ...(!connected && platformMedia ? { media: platformMedia } : {}),
+            meta: { campaignId, campaignName: campaign.name || "", day: chat.day, source: connected ? REMOTE_JOBS_SOURCE : custom ? "custom-topics" : "campaign", timezone: timezoneToUse, localTime: autoPostTime },
           });
         }
       }
@@ -171,13 +200,13 @@ export async function scheduleCampaign(args: ScheduleArgs, blog: boolean): Promi
         const day = (row.meta as { day: number }).day;
         const matching = forCampaign.filter(existing => existing.platform === row.platform && (existing.meta as { day?: number } | null)?.day === day);
         if (!matching.length) return true;
-        const existingMeta = matching[0]?.meta as { platforms?: string[]; webhook?: string } | null;
-        const newMeta = row.meta as { platforms?: string[]; webhook?: string };
+        const existingMeta = matching[0]?.meta as { platforms?: string[]; webhook?: string;source?:string } | null;
+        const newMeta = row.meta as { platforms?: string[]; webhook?: string;source?:string };
         const sameBlogSettings = !blog || (
           JSON.stringify(existingMeta?.platforms) === JSON.stringify(newMeta.platforms)
           && existingMeta?.webhook === newMeta.webhook
         );
-        if (matching.length === 1 && new Date(matching[0].date).getTime() === new Date(row.date).getTime() && matching[0].oauthProviderId === row.oauthProviderId && sameBlogSettings) {
+        if (matching.length === 1 && new Date(matching[0].date).getTime() === new Date(row.date).getTime() && matching[0].oauthProviderId === row.oauthProviderId && sameBlogSettings && (!connected || existingMeta?.source===REMOTE_JOBS_SOURCE)) {
           return false;
         }
         throw new Error("This campaign already has a different pending schedule. Turn Auto Post off before changing it.");

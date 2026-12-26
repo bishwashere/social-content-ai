@@ -15,6 +15,7 @@ import { getRandomInRange } from "@/lib/getRandomInRange";
 import { prisma } from "@/lib/prisma";
 import { PLATFORM_IDS } from "@/constants/platforms";
 import { getProjectPlaceholders } from "@/lib/placeholders";
+import { CONNECTED_DATA_GOAL, CUSTOM_TOPICS_GOAL, customTopicPrompt } from "@/lib/campaign-sources";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -179,6 +180,7 @@ export async function runCampaignDayGeneration(
   });
   if (!projectCampaign) return { success: false, message: "Campaign not found" };
 
+  if (projectCampaign.goal === CONNECTED_DATA_GOAL) return {success:false,message:"Connected data uses fresh records at publishing time; no AI draft generation."};
   const chatToUpdate = projectCampaign.chats.find(c => c.day === day);
   if (!chatToUpdate) return { success: false, message: `No chat found for day ${day}` };
   const format = (chatToUpdate.contentFormat || planCampaignContentMix(projectCampaign.chats.map(c => c.day), campaignId).get(day) || "regular") as CampaignContentFormat;
@@ -216,7 +218,10 @@ export async function runCampaignDayGeneration(
   ).filter((p: string) => p !== PLATFORM_IDS.TIKTOK);
 
   // --- Build prompt with placeholder hint ---
-  const userPrompt = buildCampaignPrompt(prompt, project as any) + (useMix ? "\n" + campaignFormatPrompt(format) : "");
+  const isCustom = projectCampaign.goal === CUSTOM_TOPICS_GOAL;
+  const userPrompt = isCustom
+    ? customTopicPrompt(chatToUpdate.title || "") + "\n" + campaignFormatPrompt(format)
+    : buildCampaignPrompt(prompt, project as any) + (useMix ? "\n" + campaignFormatPrompt(format) : "");
 
   // --- Dry-run: return assembled prompt without calling AI or writing DB ---
   if (dryRun) {
@@ -225,7 +230,7 @@ export async function runCampaignDayGeneration(
 
   // --- Fetch supporting context ---
   const { redditPopularPost, randomTemplate } =
-    await resolveSupportingContext(projectId);
+    isCustom ? {redditPopularPost:"",randomTemplate:null} : await resolveSupportingContext(projectId);
 
   // Build extraInformation correctly (original code had a spread bug where
   // the template-only branch would overwrite the reddit+template branch)
@@ -243,7 +248,7 @@ export async function runCampaignDayGeneration(
     projectDescription: project.description,
     projectName: project.name,
     projectId,
-    projectRelated: productRelated,
+    projectRelated: isCustom ? false : productRelated,
     platforms,
     ...(Object.keys(extraInformation).length > 0 ? { extraInformation } : {}),
   });

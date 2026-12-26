@@ -4,6 +4,10 @@ import { CampaignPlanner } from "@/lib/campaign-planner";
 import { planCampaignContentMix } from "@/lib/campaign-content-mix";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { isSourceSpecificGoal, normalizeSourcePlan, CONNECTED_DATA_GOAL } from "@/lib/campaign-sources";
+import { cookies } from "next/headers";
+import { AUTH_TOKEN_COOKIE_NAME, INVITED_USER_ROLES } from "@/constants/common";
+import { verifyJWT } from "@/lib/jwt";
 
 export const startCampaignPlanner = async (
   id: string | undefined,
@@ -14,6 +18,33 @@ export const startCampaignPlanner = async (
   platforms: string[],
   blogNewsMetadata?: { topics: string[]; angles: string[]; webhook: string; platforms?: string[]; targetAudience?: string; productRelated?: boolean }
 ) => {
+  if (isSourceSpecificGoal(plan.goal)) {
+    try {
+      plan = normalizeSourcePlan(plan, platforms);
+      // New source plans are drafts. They cannot replace an existing campaign
+      // or alter the content of any previously queued campaign.
+      if (id) throw new Error("Create a new source-specific campaign instead of replacing an existing one.");
+      const token = (await cookies()).get(AUTH_TOKEN_COOKIE_NAME)?.value;
+      const payload = token && verifyJWT(token, process.env.JWT_SECRET as string);
+      const actor = payload && await prisma.user.findUnique({where:{email:payload.email},select:{id:true}});
+      if (!actor || actor.id !== userId) throw new Error("Please sign in to create this campaign.");
+      const project = await prisma.projects.findFirst({
+        where:{id:projectId,OR:[{userId:actor.id},{invitedUsers:{some:{userId:actor.id,role:INVITED_USER_ROLES.EDITOR}}}]},
+        select:{id:true,name:true,url:true},
+      });
+      if (!project) throw new Error("You do not have permission to edit this project.");
+      if (plan.goal === CONNECTED_DATA_GOAL) {
+        const raw = project.url?.trim() || "";
+        let host = "";
+        try { host = new URL(raw.includes("://") ? raw : "https://"+raw).hostname.toLowerCase(); } catch {}
+        if (!["remoteworkfromanywhere.com","www.remoteworkfromanywhere.com"].includes(host)) {
+          throw new Error("Connect RemoteWorkFromAnywhere to its matching project before creating a jobs campaign.");
+        }
+      }
+    } catch (e) {
+      return {success:false,message:e instanceof Error ? e.message : "Unable to validate the campaign"};
+    }
+  }
   const mix = planCampaignContentMix(plan.data.map(d => d.day), randomUUID());
   const chatData: {
     contentFormat?: string;
@@ -28,7 +59,7 @@ export const startCampaignPlanner = async (
     // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     tickMark: {};
   }[] = plan.data.map((d) => ({
-    contentFormat: plan.goal === "Blog News" ? undefined : mix.get(d.day),
+    contentFormat: plan.goal === "Blog News" || plan.goal === CONNECTED_DATA_GOAL ? undefined : mix.get(d.day),
     title: d.task,
     day: d.day,
     prompt: "",
@@ -65,7 +96,7 @@ export const startCampaignPlanner = async (
   });
   const isStarterCampaign = !id && existingCampaignCount === 0;
 
-  if (!isStarterCampaign && user.remainingChatGenerations < 1) {
+  if (plan.goal !== CONNECTED_DATA_GOAL && !isStarterCampaign && user.remainingChatGenerations < 1) {
     return {
       success: false,
       message: `You need at least 1 coin to create a campaign.`,
@@ -178,7 +209,13 @@ export const changeCampaignData = async (
     }
     if (autoPostTime !== undefined) updateFields.autoPostTime = autoPostTime;
     if (autoPostPlatforms !== undefined) updateFields.autoPostPlatforms = autoPostPlatforms;
-    if (repeatNextMonth !== undefined) updateFields.repeatNextMonth = repeatNextMonth;
+    if (repeatNextMonth !== undefined) {
+      if (repeatNextMonth) {
+        const campaign = await prisma.campaignPlanner.findUnique({where:{id},select:{goal:true}});
+        if (campaign && isSourceSpecificGoal(campaign.goal)) return false;
+      }
+      updateFields.repeatNextMonth = repeatNextMonth;
+    }
 
     // Turning auto-post off: clear repeat flag and remove all pending scheduled posts
     if (autoPostEnabled === false) {

@@ -12,12 +12,15 @@ import { Fb } from "@/lib/3rd-providers/fb";
 import { Threads } from "@/lib/3rd-providers/threads";
 import { Instagram } from "@/lib/3rd-providers/instagram";
 import { generateBlogNewsContent, generateSocialExcerpt } from "@/backend-apis/campaign-planner/blog-news";
-import { generateCampaignChat } from "@/backend-apis/campaign-planner/campaign-generation";
+import { runCampaignDayGeneration } from "@/lib/campaign-utils";
 import { schedulePost } from "@/server-actions/schedule-post";
 import { logger } from "@/utils/logger";
 import { applyPlaceholders, getProjectPlaceholders } from "@/lib/placeholders";
 import { repeatEndedCampaigns } from "@/lib/repeat-campaign";
 import { getPostProcessingWindow } from "@/lib/post-processing-window";
+import { REMOTE_JOBS_SOURCE } from "@/lib/campaign-sources";
+import { fetchConnectedJobs } from "@/lib/connected-job-source";
+import { claimConnectedJobPost } from "@/lib/connected-job-campaign";
 
 export const dynamic = "force-dynamic";
 // Increase timeout for blog generation (Vercel Pro allows up to 60s, Hobby is 10s)
@@ -77,9 +80,9 @@ async function tryAutoGenerateCampaignContent(post: {
       `(campaign ${meta.campaignId} day ${meta.day} platform ${post.platform})`
   );
 
-  const result = await generateCampaignChat({
+  const result = await runCampaignDayGeneration({
     projectId: post.projectId,
-    id: meta.campaignId,
+    campaignId: meta.campaignId,
     prompt: campaignChat.title || "",
     userId: user.id,
     day: Number(meta.day),
@@ -276,9 +279,47 @@ export const GET = applyMiddleware(
 
     // Pre-process: for campaign posts that have no content, auto-generate now using AI.
     // This handles days where the user enabled auto-post before clicking "Generate".
-    const regularPostsReady = await Promise.all(
+    let freshJobs: ReturnType<typeof fetchConnectedJobs> | undefined;
+    const readyCandidates = await Promise.all(
       regularPosts.map(async (post) => {
         const meta = post.meta as any;
+        if (meta?.source === REMOTE_JOBS_SOURCE) {
+          // This must come before the existing-content path: no previously
+          // generated text, edited draft, or stale listing can be published.
+          const oauthMapping = post.project?.projectToOAuthProviders.find(p=>p.oauthProviderId===post.oauthProviderId&&p.oauthProvider?.platform===post.platform);
+          if (!oauthMapping) {
+            await prisma.scheduledPost.updateMany({where:{id:post.id,status:"pending"},data:{status:"failed",error:"Connected data: the selected destination is disconnected"}});
+            return null;
+          }
+          let jobs;
+          try { jobs = await (freshJobs ||= fetchConnectedJobs(now)); }
+          catch {
+            // Leave pending for the next ordinary cron tick; never substitute
+            // AI-generated content when the real source is unavailable.
+            await prisma.scheduledPost.updateMany({where:{id:post.id,status:"pending"},data:{error:"Connected data feed unavailable; waiting for a fresh source record"}});
+            return null;
+          }
+          const claim = await claimConnectedJobPost(post,jobs,now);
+          if (!claim.ok) {
+            if(claim.reason!=="Already claimed or removed"){
+              await prisma.scheduledPost.updateMany({where:{id:post.id,status:"pending"},data:{status:"failed",error:"Connected data: "+claim.reason}});
+            }
+            return null;
+          }
+          return {...post,content:claim.content,meta:claim.meta,media:null,project:post.project?{...post.project,projectToOAuthProviders:[oauthMapping]}:null};
+        }
+        if (meta?.source === "custom-topics") {
+          // A reviewed custom-topic post cannot be regenerated or diverted to
+          // some other mapped page at publish time.
+          const mapping=post.project?.projectToOAuthProviders.find(p=>p.oauthProviderId===post.oauthProviderId&&p.oauthProvider?.platform===post.platform);
+          if(!mapping||!post.content?.trim()) {
+            await prisma.scheduledPost.updateMany({where:{id:post.id,status:"pending"},data:{status:"failed",error:"Custom-topic content or selected destination missing"}});
+            return null;
+          }
+          const claimed=await prisma.scheduledPost.updateMany({where:{id:post.id,status:"pending"},data:{status:"processing"}});
+          if(claimed.count!==1)return null;
+          return {...post,project:post.project?{...post.project,projectToOAuthProviders:[mapping]}:null};
+        }
         if (post.content || !meta?.campaignId || !meta?.day) return post;
         const generated = await tryAutoGenerateCampaignContent(post);
         if (generated) {
@@ -292,6 +333,7 @@ export const GET = applyMiddleware(
       })
     );
 
+    const regularPostsReady = readyCandidates.filter((p):p is (typeof regularPosts)[number] => p!==null);
     const twitterPosts = regularPostsReady.filter((p) => p.platform === "twitter");
     const facebookPosts = regularPostsReady.filter((p) => p.platform === "facebook");
     const linkedinPosts = regularPostsReady.filter((p) => p.platform === "linkedin");

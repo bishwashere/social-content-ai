@@ -1,3 +1,5 @@
+import { CONNECTED_DATA_GOAL, CUSTOM_TOPICS_GOAL } from "./campaign-sources";
+
 export const campaignPlanner = [
   {
     id: "1",
@@ -383,6 +385,16 @@ export const campaignPlanner = [
         }))
       }
     ]
+  },
+  {
+    id: "connected-data",
+    goal: CONNECTED_DATA_GOAL,
+    intensityPlans: [{targetAudience: "Moderate", data: [] as {day:number; task:string}[]}],
+  },
+  {
+    id: "custom-topics",
+    goal: CUSTOM_TOPICS_GOAL,
+    intensityPlans: [{targetAudience: "Moderate", data: [] as {day:number; task:string}[]}],
   }
 ];
 

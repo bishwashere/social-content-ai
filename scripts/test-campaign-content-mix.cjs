@@ -9,6 +9,7 @@ function load(file, imports = {}) {
   return exports;
 }
 const mix = load('src/lib/campaign-content-mix.ts');
+const sources = load('src/lib/campaign-sources.ts');
 for (let n = 1; n <= 60; n++) for (let seed = 0; seed < 30; seed++) {
   const days = Array.from({ length: n }, (_, i) => i * 2 + 1);
   const result = [...mix.planCampaignContentMix(days, String(seed)).values()];
@@ -36,7 +37,7 @@ const prisma = {
   campaignChat: { update: async ({ data }) => { saved = data; } },
 };
 const lib = load('src/lib/campaign-utils.ts', {
-  '@/lib/campaign-content-mix': mix, '@/lib/prisma': { prisma },
+  '@/lib/campaign-content-mix': mix, '@/lib/prisma': { prisma }, '@/lib/campaign-sources': sources,
   '@/lib/ai': { AI: class { async generateContent(args) { aiPrompt = args.userPrompt; return { facebook: text }; } } },
   '@/lib/clean-ai-text': { cleanAIGeneratedText: x => x },
   '@/lib/getRandomInRange': { getRandomInRange: () => 0 },
@@ -61,7 +62,14 @@ const lib = load('src/lib/campaign-utils.ts', {
   chat.contentFormat = 'short'; text = 'A short tip.';
   await lib.runCampaignDayGeneration(props);
   assert.equal(calls, 1, 'Short text days stay text');
-  console.log('PASS: stable mixed formats, spacing, optional cards, automatic generation, and safe regeneration');
+  campaign.goal = 'Custom Topics'; chat.title = 'Git commits: meaningful descriptions'; text = 'Make Git commits readable.';
+  const custom=await lib.runCampaignDayGeneration({...props,prompt:'UNRELATED CLIENT PROMPT',skipTextCard:true});
+  assert(custom.success);assert(aiPrompt.includes('Git commits: meaningful descriptions'));assert(!aiPrompt.includes('UNRELATED CLIENT PROMPT'));
+  assert(aiPrompt.includes('not a product advertisement'));
+  campaign.goal='Connected Data';
+  const connected=await lib.runCampaignDayGeneration(props);
+  assert.equal(connected.success,false);
+  console.log('PASS: stable mixed formats, optional cards, custom topic grounding, connected jobs cannot use AI generation');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 
 // Exercise the cron helper itself: generated cards must survive just-in-time scheduling.
@@ -76,7 +84,7 @@ vm.runInNewContext(ts.transpileModule(helperSource + '\nexports.run = tryAutoGen
     findFirst: async () => existing ? { ...cronChat, contents: { x: 'Saved text' }, media: { x: 'saved-card' } } : cronChat,
     findUnique: async () => ({ contents: { x: 'Generated text' }, media: { x: 'new-card' } }),
   } },
-  generateCampaignChat: async () => ({ success: true }),
+  runCampaignDayGeneration: async () => ({ success: true }),
 });
 (async () => {
   const post = { id: 'post', projectId: 'project', platform: 'twitter', meta: { campaignId: 'campaign', day: 1 } };
