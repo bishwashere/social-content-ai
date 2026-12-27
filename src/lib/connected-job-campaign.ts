@@ -51,11 +51,11 @@ export async function claimConnectedJobPost(post:QueuePost,jobs:ConnectedJob[],n
         }
         const job=assignedId?jobs.find(j=>j.id===assignedId):jobs.find(j=>!used.has(j.id));
         if(!job)return {ok:false,reason:assignedId?"Previously selected listing is no longer in the fresh public feed":"No fresh, unused remote job with a known listed location"} as const;
-        const content=renderConnectedJob(job,post.platform);
+        const content=renderConnectedJob(job,post.platform,now);
         const nextMeta={...meta,sourceJobId:job.id} as Prisma.InputJsonValue;
         // Both destinations render the same job for this campaign-day. If a
         // second transaction competes for the chat it must retry with its ID.
-        const contents=Object.fromEntries(campaign.platforms.filter(p=>CONNECTED_DATA_PLATFORMS.includes(p as any)).map(p=>[p,renderConnectedJob(job,p)]));
+        const contents=Object.fromEntries(campaign.platforms.filter(p=>CONNECTED_DATA_PLATFORMS.includes(p as any)).map(p=>[p,renderConnectedJob(job,p,now)]));
         await tx.campaignChat.update({where:{id:chat.id},data:{referencePostContent:SOURCE_MARKER+job.id,status:"GENERATED",contents}});
         const changed=await tx.scheduledPost.updateMany({where:{id:post.id,status:"pending"},data:{status:"processing",content,meta:nextMeta,error:null}});
         if(changed.count!==1)throw new Error("Connected post claim conflict");

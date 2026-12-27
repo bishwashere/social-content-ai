@@ -25,7 +25,7 @@ const prisma={$transaction:async(fn)=>{
   const result=await fn(tx);state=next;return result;
 }};
 const claim=load("src/lib/connected-job-campaign.ts",{"server-only":{},"@/lib/prisma":{prisma},"@/lib/campaign-sources":sources,"@/lib/connected-job-source":feed});
-const job=(n)=>({id:String(n).padStart(24,"0"),title:"Job "+n,company:"Real Source",location:"Canada",postedAt:"2026-12-26",createdAt:"2026-12-26T10:00:00Z"});
+const job=(n)=>({id:String(n).padStart(24,"0"),title:"Job "+n,company:"Real Source",location:"Canada",eligibility:{source:"employer-posting",scope:"country",countryCode:"CA",verifiedAt:"2026-12-26T10:30:00Z"},postedAt:"2026-12-26",createdAt:"2026-12-26T10:00:00Z"});
 (async()=>{
  const a=await claim.claimConnectedJobPost(state.rows[0],[job(1),job(2)],now);
  assert(a.ok);assert.equal(a.meta.sourceJobId,job(1).id);

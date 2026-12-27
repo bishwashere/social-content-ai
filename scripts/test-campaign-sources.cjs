@@ -7,7 +7,7 @@ const sources=load("src/lib/campaign-sources.ts");
 const feed=load("src/lib/connected-job-source.ts",{"server-only":{}});
 const now=new Date("2026-12-27T12:00:00Z");
 const id=(n)=>n.toString(16).padStart(24,"0");
-const job=(n,overrides={})=>({id:id(n),title:"Engineer "+n,company:"Example Company",location:"United States (remote)",postedAt:"2026-12-26",createdAt:"2026-12-26T14:00:00Z",...overrides});
+const job=(n,overrides={})=>({id:id(n),title:"Engineer "+n,company:"Example Company",location:"United States (Remote)",eligibility:{source:"employer-posting",scope:"country",countryCode:"US",verifiedAt:"2026-12-26T15:00:00Z"},postedAt:"2026-12-26",createdAt:"2026-12-26T14:00:00Z",...overrides});
 const custom=sources.customTopicsPlan("Git\nDebugging\n\nHTTP");
 assert.equal(custom.goal,"Custom Topics");assert.deepEqual(custom.data,[{day:1,task:"Git"},{day:2,task:"Debugging"},{day:3,task:"HTTP"}]);
 assert.throws(()=>sources.customTopicsPlan("Git\ngit"));
@@ -21,16 +21,31 @@ assert.match(sources.customTopicPrompt("Git"),/not a product advertisement/);
 assert.equal(sources.CAMPAIGN_SOURCE_GROUPS[0].goalIds.join(","),"1,2,3");
 assert.deepEqual(sources.CAMPAIGN_SOURCE_GROUPS.map(g=>g.label),["Marketing & Engagement","Blog & News","Connected Data","Custom Topics"]);
 const good=feed.eligibleConnectedJobs({jobs:[
-  job(1),job(2,{location:"Canada"}),job(3,{postedAt:"2026-12-22"}),job(4,{createdAt:"2026-12-22T00:00:00Z"}),
+  job(1),job(2,{location:"Canada",eligibility:{source:"employer-posting",scope:"country",countryCode:"CA",verifiedAt:"2026-12-26T15:00:00Z"}}),job(3,{postedAt:"2026-12-22"}),job(4,{createdAt:"2026-12-22T00:00:00Z"}),
   job(5,{location:"Remote only"}),job(6,{location:"Unknown"}),job(7,{location:""}),job(8,{postedAt:"2026-12-28"}),
   job(9,{postedAt:"2026-02-30"}),job(10,{location:"\u202EUnited States"}),job(1),
 ]},now);
-assert.equal(good.length,2);assert.equal(good[0].location,"United States (remote)");
-assert.match(feed.renderConnectedJob(good[0],"facebook"),/Location listed: United States \(remote\)/);
-assert.match(feed.renderConnectedJob(good[0],"linkedin"),/eligibility/);
-assert(!feed.renderConnectedJob(good[0],"facebook").includes("Worldwide"));
-assert.match(feed.renderConnectedJob(good[0],"facebook"),/https:\/\/www\.remoteworkfromanywhere\.com\/jobs\//);
-assert.throws(()=>feed.renderConnectedJob(good[0],"instagram"));
+const worldwide=job(20,{location:"Worldwide",eligibility:{source:"employer-posting",scope:"worldwide",verifiedAt:"2026-12-26T15:00:00Z"}});
+assert.equal(feed.eligibleConnectedJobs({jobs:[worldwide]},now).length,1);
+for(const invalid of [
+ {eligibility:undefined},{eligibility:{source:"aggregator",scope:"worldwide",verifiedAt:"2026-12-26T15:00:00Z"}},
+ {location:"Worldwide"},{location:"Canada"},{eligibility:{...job(1).eligibility,verifiedAt:"2026-12-20T00:00:00Z"}},
+ {eligibility:{...job(1).eligibility,verifiedAt:"2026-12-28T00:00:00Z"}},
+]){
+ const item=job(21,invalid);
+ assert.deepEqual(feed.eligibleConnectedJobs({jobs:[item]},now),[]);
+ assert.throws(()=>feed.renderConnectedJob(item,"facebook",now),/Unverified geographic eligibility/);
+}
+for(const platform of ["facebook","linkedin"]){
+ console.log("SYNTHETIC PREVIEW",platform,feed.renderConnectedJob(worldwide,platform,now));
+ console.log("SYNTHETIC PREVIEW",platform,feed.renderConnectedJob(good[0],platform,now));
+}
+assert.equal(good.length,2);assert.equal(good[0].location,"United States (Remote)");
+assert.match(feed.renderConnectedJob(good[0],"facebook",now),/Location listed: United States \(Remote\)/);
+assert.match(feed.renderConnectedJob(good[0],"linkedin",now),/eligibility/);
+assert(!feed.renderConnectedJob(good[0],"facebook",now).includes("Worldwide"));
+assert.match(feed.renderConnectedJob(good[0],"facebook",now),/https:\/\/www\.remoteworkfromanywhere\.com\/jobs\//);
+assert.throws(()=>feed.renderConnectedJob(good[0],"instagram",now));
 assert.throws(()=>feed.eligibleConnectedJobs({jobs:new Array(61).fill(job(1))},now));
 assert.deepEqual(feed.eligibleConnectedJobs({jobs:[]},now),[]);
 const oldFetch=global.fetch;
@@ -42,6 +57,8 @@ const oldFetch=global.fetch;
  assert.equal(requested.args.redirect,"error");
  global.fetch=async()=>new Response("offline",{status:503});
  await assert.rejects(()=>feed.fetchConnectedJobs(now));
+ global.fetch=async()=>Response.json({jobs:[job(1,{location:"Worldwide",eligibility:undefined})]});
+ assert.deepEqual(await feed.fetchConnectedJobs(now),[]);
  global.fetch=async()=>Response.json({jobs:[job(1,{postedAt:"2026-12-01"})]});
  assert.deepEqual(await feed.fetchConnectedJobs(now),[]);
  let caught=false;
