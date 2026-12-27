@@ -6,6 +6,8 @@ function load(file,dependencies={}){
 const helper=load("src/lib/3rd-providers/linkedin-oauth-state.ts",{"server-only":{}});
 const origin=helper.linkedinOAuthOrigin("https://www.nextpostai.com"),secret="fake-test-secret",session="synthetic-session-a",now=1000000;
 const destination="https://www.nextpostai.com/project/valid?tab=campaign#draft";
+assert.equal(helper.linkedinCallbackUri(origin),"https://www.nextpostai.com/api/linkedin-login/callback");
+assert.equal(helper.linkedinCallbackUri(helper.linkedinOAuthOrigin("http://localhost:3005")),"http://localhost:3005/api/linkedin-login/callback");
 assert(origin);
 assert.equal(helper.safeLinkedinReturn("/project/valid?tab=campaign#draft",origin),destination);
 assert.equal(helper.safeLinkedinReturn(destination,origin),destination);
@@ -19,9 +21,9 @@ assert.equal(helper.linkedinOAuthOrigin("https://evil@www.nextpostai.com"),null)
 assert.equal(helper.linkedinStateCookieName(origin),"__Host-nextpostai-linkedin-oauth");
 assert.deepEqual(helper.linkedinStateCookieOptions(origin),{httpOnly:true,secure:true,sameSite:"lax",path:"/",maxAge:600});
 const issued=helper.issueLinkedinOAuthState(origin,destination,session,secret,now);
-const args={origin,cookie:issued.cookie,nonce:issued.nonce,returnQuery:destination,sessionToken:session,secret,now};
+const args={origin,cookie:issued.cookie,nonce:issued.nonce,sessionToken:session,secret,now};
 assert.equal(helper.verifyLinkedinOAuthState(args).redirectTo,destination);
-for(const bad of [{cookie:undefined},{nonce:null},{nonce:"a".repeat(64)},{cookie:issued.cookie+"x"},{returnQuery:"https://attacker.invalid"},{returnQuery:"https://www.nextpostai.com/other"},{sessionToken:"synthetic-session-b"},{secret:"different-secret"},{now:now+600000},{now:now-1000}]){
+for(const bad of [{cookie:undefined},{nonce:null},{nonce:"a".repeat(64)},{cookie:issued.cookie+"x"},{sessionToken:"synthetic-session-b"},{secret:"different-secret"},{now:now+600000},{now:now-1000}]){
  assert.equal(helper.verifyLinkedinOAuthState({...args,...bad}),null,JSON.stringify(bad));
 }
 const oldEnv={NEXTAUTH_URL:process.env.NEXTAUTH_URL,JWT_SECRET:process.env.JWT_SECRET,AUTH_LINKEDIN_ID:process.env.AUTH_LINKEDIN_ID,AUTH_LINKEDIN_SECRET:process.env.AUTH_LINKEDIN_SECRET};
@@ -29,7 +31,7 @@ Object.assign(process.env,{NEXTAUTH_URL:origin.origin,JWT_SECRET:secret,AUTH_LIN
 let exchanges=0,upserts=0,linked=0,dbReads=0,failToken=false,denyUser=false,returnedOrg=true;
 const oldFetch=global.fetch;
 global.fetch=async(url,options)=>{
- exchanges++;assert.equal(url,"https://www.linkedin.com/oauth/v2/accessToken");assert.equal(options.body.get("redirect_uri"),helper.linkedinCallbackUri(origin,destination));
+ exchanges++;assert.equal(url,"https://www.linkedin.com/oauth/v2/accessToken");assert.equal(options.body.get("redirect_uri"),helper.linkedinCallbackUri(origin));
  if(failToken)return {ok:false};
  return {ok:true,json:async()=>({access_token:"fake-access-only",expires_in:3600,refresh_token:"fake-refresh-only"})};
 };
@@ -55,11 +57,11 @@ function applyCookies(res){for(const x of res.cookieWrites){if(x.opts.maxAge===0
 async function authorize(){
  const r=await auth.GET(request(origin.origin+"/api/linkedin-login/auth?redirectTo="+encodeURIComponent(destination)));
  assert.equal(new URL(r.destination).origin,"https://www.linkedin.com");
- assert.equal(new URL(r.destination).searchParams.get("redirect_uri"),helper.linkedinCallbackUri(origin,destination));
+ assert.equal(new URL(r.destination).searchParams.get("redirect_uri"),helper.linkedinCallbackUri(origin));
  assert.equal(r.cookieWrites[0].name,cookieName);assert.equal(r.cookieWrites[0].opts.httpOnly,true);assert.equal(r.cookieWrites[0].opts.secure,true);
  applyCookies(r);return new URL(r.destination).searchParams.get("state");
 }
-function callbackUrl(state,returnTo=destination,withCode=true){return origin.origin+"/api/linkedin-login/callback?redirectTo="+encodeURIComponent(returnTo)+"&state="+state+(withCode?"&code=synthetic-code":"");}
+function callbackUrl(state,returnTo,withCode=true){return origin.origin+"/api/linkedin-login/callback?state="+state+(returnTo?"&redirectTo="+encodeURIComponent(returnTo):"")+(withCode?"&code=synthetic-code":"");}
 (async()=>{
  const invalid=await auth.GET(request(origin.origin+"/api/linkedin-login/auth?redirectTo="+encodeURIComponent("https://attacker.invalid")));
  assert.equal(invalid.destination,origin.origin+"/dashboard");assert.equal(invalid.cookieWrites.length,0);
@@ -73,7 +75,7 @@ function callbackUrl(state,returnTo=destination,withCode=true){return origin.ori
  jar.set("social-ai-token",session);
  state=await authorize();
  // Valid denial returns only to signed destination and consumes state without exchange.
- res=await callback.GET(request(callbackUrl(state,destination,false)+"&error=access_denied"));applyCookies(res);assert.equal(exchanges,0);assert.equal(res.destination,destination);
+ res=await callback.GET(request(callbackUrl(state,undefined,false)+"&error=access_denied"));applyCookies(res);assert.equal(exchanges,0);assert.equal(res.destination,destination);
  state=await authorize();denyUser=true;
  res=await callback.GET(request(callbackUrl(state)));applyCookies(res);assert.equal(exchanges,0);assert.equal(upserts,0);
  denyUser=false;state=await authorize();failToken=true;

@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     const params=new URLSearchParams({
         response_type:"code",
         client_id:clientId,
-        redirect_uri:linkedinCallbackUri(origin,redirectTo),
+        redirect_uri:linkedinCallbackUri(origin),
         scope:"r_basicprofile r_organization_social_feed rw_organization_admin w_organization_social_feed w_organization_social r_organization_social w_member_social",
         state:state.nonce,
     });

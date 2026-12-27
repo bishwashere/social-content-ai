@@ -28,9 +28,11 @@ export async function GET(req: NextRequest) {
     const user=secret&&sessionToken?verifyJWT(sessionToken,secret):null;
     if(!secret||!clientId||!clientSecret||!user?.id||!user.email||!sessionToken)return finish(fallback);
     const query=req.nextUrl.searchParams;
+    // The registered redirect is fixed; never accept a return destination on callback.
+    if(query.has("redirectTo"))return finish(fallback);
     const state=verifyLinkedinOAuthState({
       origin,cookie:req.cookies.get(linkedinStateCookieName(origin))?.value,
-      nonce:query.get("state"),returnQuery:query.get("redirectTo"),sessionToken,secret,
+      nonce:query.get("state"),sessionToken,secret,
     });
     if(!state)return finish(fallback);
     const redirectTo=state.redirectTo;
@@ -44,7 +46,7 @@ export async function GET(req: NextRequest) {
 
       const tokenParams=new URLSearchParams({
         grant_type:"authorization_code",code,
-        redirect_uri:linkedinCallbackUri(origin,redirectTo),client_id:clientId,client_secret:clientSecret,
+        redirect_uri:linkedinCallbackUri(origin),client_id:clientId,client_secret:clientSecret,
       });
       const tokenRes=await fetch("https://www.linkedin.com/oauth/v2/accessToken",{
         method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:tokenParams,

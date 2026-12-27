@@ -42,8 +42,8 @@ function eq(a:string,b:string){const x=Buffer.from(a);const y=Buffer.from(b);ret
 // The registered callback URI shape remains identical on authorization and
 // code exchange. The destination is taken from the authenticated state cookie,
 // never the unsigned return-path query on callback.
-export function linkedinCallbackUri(origin:URL,redirectTo:string){
-  return new URL("/api/linkedin-login/callback",origin).toString()+"?redirectTo="+encodeURIComponent(redirectTo);
+export function linkedinCallbackUri(origin:URL){
+  return new URL("/api/linkedin-login/callback",origin).toString();
 }
 export function issueLinkedinOAuthState(origin:URL,redirectTo:string,sessionToken:string,secret:string,now=Date.now()){
   if(!secret||!sessionToken||safeLinkedinReturn(redirectTo,origin)!==redirectTo)throw Error("Invalid OAuth state context");
@@ -53,8 +53,8 @@ export function issueLinkedinOAuthState(origin:URL,redirectTo:string,sessionToke
   return {nonce,cookie:body+"."+hmac(secret,"cookie:"+body)};
 }
 
-export function verifyLinkedinOAuthState(args:{origin:URL;cookie:string|undefined;nonce:string|null;returnQuery:string|null;sessionToken:string|undefined;secret:string;now?:number}):LinkedInOAuthState|null{
-  const {origin,cookie,nonce,returnQuery,sessionToken,secret,now=Date.now()}=args;
+export function verifyLinkedinOAuthState(args:{origin:URL;cookie:string|undefined;nonce:string|null;sessionToken:string|undefined;secret:string;now?:number}):LinkedInOAuthState|null{
+  const {origin,cookie,nonce,sessionToken,secret,now=Date.now()}=args;
   if(!secret||!sessionToken||!cookie||cookie.length>3000||!nonce||!HEX.test(nonce))return null;
   try{
     const [body,signature,...extra]=cookie.split(".");
@@ -63,8 +63,7 @@ export function verifyLinkedinOAuthState(args:{origin:URL;cookie:string|undefine
     if(!data||typeof data.nonce!=="string"||!HEX.test(data.nonce)||!eq(nonce,data.nonce)||typeof data.session!=="string"||
       !HEX.test(data.session)||!eq(data.session,hmac(secret,"session:"+sessionToken))||
       !Number.isInteger(data.expires)||data.expires<=now||data.expires>now+LINKEDIN_OAUTH_STATE_MAX_AGE*1000||
-      typeof data.redirectTo!=="string"||safeLinkedinReturn(data.redirectTo,origin)!==data.redirectTo||
-      returnQuery!==data.redirectTo)return null;
+      typeof data.redirectTo!=="string"||safeLinkedinReturn(data.redirectTo,origin)!==data.redirectTo)return null;
     return data;
   }catch{return null;}
 }
