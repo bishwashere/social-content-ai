@@ -7,7 +7,7 @@ const MAX_FEED_BYTES = 128 * 1024;
 const ID = /^[a-f\d]{24}$/i;
 const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const NO_LOCATION = /^(?:remote(?:\s+(?:only|job|work))?|anywhere|unknown|unspecified|not\s+(?:available|specified|provided|listed)|n\/?a|none|null|tbd|hybrid|[-–—]+)$/i;
-export type JobEligibility = {source:"employer-posting";scope:"country"|"worldwide";verifiedAt:string;countryCode?:string};
+export type JobEligibility = {source:"employer-posting";scope:"country"|"worldwide";verifiedAt:string;countryCode?:string;restriction?:"listed-locations";employerUrl?:string};
 export type ConnectedJob = {id:string;title:string;company:string;location:string;postedAt:string;createdAt:string;eligibility:JobEligibility};
 const countryNames = new Intl.DisplayNames(["en"], {type:"region",fallback:"none"});
 
@@ -36,10 +36,21 @@ function verifiedEligibility(value:unknown,location:string,now:Date):JobEligibil
   if(e.source!=="employer-posting"||typeof e.verifiedAt!=="string"||!e.verifiedAt.includes("T"))return null;
   const checked=dateMs(e.verifiedAt);
   if(!Number.isFinite(checked)||checked>now.getTime()||checked<now.getTime()-MAX_AGE_MS)return null;
-  if(e.scope==="worldwide"&&location==="Worldwide"&&e.countryCode===undefined)return {source:"employer-posting",scope:"worldwide",verifiedAt:e.verifiedAt};
+  if(e.scope==="worldwide"&&location==="Worldwide"&&e.countryCode===undefined&&e.restriction===undefined&&e.employerUrl===undefined)return {source:"employer-posting",scope:"worldwide",verifiedAt:e.verifiedAt};
   if(e.scope!=="country"||typeof e.countryCode!=="string"||!/^[A-Z]{2}$/.test(e.countryCode))return null;
   const country=countryNames.of(e.countryCode);
-  if(!country||country==="Unknown Region"||country===e.countryCode||(location!==country&&location!==country+" (Remote)"))return null;
+  if(!country||country==="Unknown Region"||country===e.countryCode)return null;
+  if(e.restriction==="listed-locations"){
+    // Only canonical direct Workday public posting URLs may be presented.
+    if(e.countryCode!=="US"||location!==country+" (listed locations only)"||typeof e.employerUrl!=="string")return null;
+    try{
+      const u=new URL(e.employerUrl);
+      if(u.protocol!=="https:"||!/^([a-z0-9-]+)\.wd[1-9][0-9]*\.myworkdayjobs\.com$/.test(u.hostname)||u.port||u.username||u.password||u.search||u.hash||
+         !/^\/[A-Za-z0-9][A-Za-z0-9_.%-]{0,200}\/job\/[A-Za-z0-9][A-Za-z0-9_.%-]{0,200}\/[A-Za-z0-9][A-Za-z0-9_.%-]{0,200}$/.test(u.pathname)||/%2f|%5c|%00/i.test(u.pathname)||u.href!==e.employerUrl)return null;
+      return {source:"employer-posting",scope:"country",verifiedAt:e.verifiedAt,countryCode:e.countryCode,restriction:"listed-locations",employerUrl:u.href};
+    }catch{return null;}
+  }
+  if(e.restriction!==undefined||e.employerUrl!==undefined||(location!==country&&location!==country+" (Remote)"))return null;
   return {source:"employer-posting",scope:"country",verifiedAt:e.verifiedAt,countryCode:e.countryCode};
 }
 
@@ -65,9 +76,10 @@ export function renderConnectedJob(job:ConnectedJob,platform:string,now=new Date
   if(platform!=="facebook"&&platform!=="linkedin")throw new Error("Unsupported job platform");
   if(!verifiedEligibility(job.eligibility,job.location,now))throw new Error("Unverified geographic eligibility");
   const link=JOB_PORTAL_ORIGIN+"/jobs/"+job.id;
+  const source=job.eligibility.employerUrl?"\nEmployer posting: "+job.eligibility.employerUrl:"";
   return platform==="facebook"
-    ? "Remote job listing: "+job.title+" at "+job.company+"\nLocation listed: "+job.location+"\nCheck the employer's geographic eligibility and whether applications are still open.\n"+link
-    : "Featured remote job listing\n"+job.title+" — "+job.company+"\nListed location: "+job.location+"\nOriginal listing date: "+job.postedAt.slice(0,10)+"\nReview the employer's location eligibility and application details: "+link;
+    ? "Remote job listing: "+job.title+" at "+job.company+"\nLocation listed: "+job.location+"\nCheck the employer's geographic eligibility and whether applications are still open.\n"+link+source
+    : "Featured remote job listing\n"+job.title+" — "+job.company+"\nListed location: "+job.location+"\nOriginal listing date: "+job.postedAt.slice(0,10)+"\nReview the employer's location eligibility and application details: "+link+source;
 }
 
 export async function fetchConnectedJobs(now=new Date()):Promise<ConnectedJob[]> {

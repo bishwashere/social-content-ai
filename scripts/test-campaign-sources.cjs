@@ -25,6 +25,18 @@ const good=feed.eligibleConnectedJobs({jobs:[
   job(5,{location:"Remote only"}),job(6,{location:"Unknown"}),job(7,{location:""}),job(8,{postedAt:"2026-12-28"}),
   job(9,{postedAt:"2026-02-30"}),job(10,{location:"\u202EUnited States"}),job(1),
 ]},now);
+const workdayUrl="https://testtenant.wd1.myworkdayjobs.com/Careers/job/Chicago/Example-Engineer_R123-1";
+const restricted=job(19,{location:"United States (listed locations only)",eligibility:{source:"employer-posting",scope:"country",countryCode:"US",restriction:"listed-locations",employerUrl:workdayUrl,verifiedAt:"2026-12-26T15:00:00Z"}});
+assert.equal(feed.eligibleConnectedJobs({jobs:[restricted]},now).length,1);
+for(const platform of ["facebook","linkedin"]){
+ const preview=feed.renderConnectedJob(restricted,platform,now);
+ assert.match(preview,/United States \(listed locations only\)/);
+ assert(preview.includes("Employer posting: "+workdayUrl));
+ console.log("WORKDAY SYNTHETIC PREVIEW",platform,preview);
+}
+for(const bad of [{location:"Worldwide"},{location:"United States (Remote)"},{eligibility:{...restricted.eligibility,employerUrl:"https://bad.test/"}},{eligibility:{...restricted.eligibility,employerUrl:workdayUrl+"?tracking=1"}}]){
+ assert.deepEqual(feed.eligibleConnectedJobs({jobs:[{...restricted,...bad}]},now),[]);
+}
 const worldwide=job(20,{location:"Worldwide",eligibility:{source:"employer-posting",scope:"worldwide",verifiedAt:"2026-12-26T15:00:00Z"}});
 assert.equal(feed.eligibleConnectedJobs({jobs:[worldwide]},now).length,1);
 for(const invalid of [
