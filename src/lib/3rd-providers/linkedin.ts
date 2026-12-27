@@ -3,6 +3,7 @@ import { get } from 'https';
 import { s3 } from "../s3";
 import { decryptToken, encryptTokenFields } from "@/backend-apis/encryption";
 import { prisma } from "@/lib/prisma";
+import { LINKEDIN_VERSION_HEADERS, approvedOrganicOrganizationIds, linkedInShareStatsPath, linkedInPostUrn } from "./linkedin-api";
 
 class Linkedin {
   private _accessToken: string;
@@ -19,7 +20,7 @@ class Linkedin {
       baseURL: "https://api.linkedin.com",
       headers: {
         Authorization: `Bearer ${this._accessToken}`,
-        "LinkedIn-Version": 202507,
+        ...LINKEDIN_VERSION_HEADERS,
         "Content-Type": "application/json",
       }
     });
@@ -27,7 +28,7 @@ class Linkedin {
 
   async getMyProfile() {
     try {
-      const res = await this._client.get("/me", {
+      const res = await this._client.get("/v2/me", {
         headers: {
           Authorization: `Bearer ${this._accessToken}`,
         },
@@ -40,31 +41,32 @@ class Linkedin {
   }
 
   async getMyPages() {
-    const res = await this._client.get("/rest/organizationAcls?q=roleAssignee");
-
-    const pages: {
-      roleAssignee: string,
-      state: string,
-      lastModified: object,
-      role: string,
-      created: string,
-      organization: string
-    }[] = res.data.elements;
-
-    if (!pages) return null;
-
-    const pagesData: { id: string, name: string, logo: string }[] = [];
-    for (const page of pages) {
-      const pageId = page.organization.split(":").pop();
-      const pageDataRes = await this._client.get(`/rest/organizations/${pageId}`);
-      const data = {
-        id: String(pageDataRes.data.id),
-        name: pageDataRes.data.localizedName,
-        logo: pageDataRes.data.logoV2 ? pageDataRes.data.logoV2.original ?? "" : ""
-      }
-      pagesData.push(data);
+    // Find the signed-in member's approved access assignments. LinkedIn's
+    // organizationAcls API may use organizationTarget or organization.
+    const pageIds = new Set<string>();
+    const count = 100;
+    for(let start=0;start<1000;start+=count){
+      const res = await this._client.get("/rest/organizationAcls", {
+        params:{q:"roleAssignee",state:"APPROVED",count,start},
+      });
+      const elements=res.data?.elements;
+      if(!Array.isArray(elements)) throw new Error("LinkedIn organization roles were not returned");
+      for(const id of approvedOrganicOrganizationIds(elements)) pageIds.add(id);
+      const hasNext=res.data?.paging?.links?.some((link:{rel?:string})=>link.rel==="next");
+      if(!hasNext && elements.length<count)break;
     }
-
+    const pagesData: { id: string, name: string, logo: string }[] = [];
+    for (const pageId of pageIds) {
+      const pageDataRes = await this._client.get(`/rest/organizations/${pageId}`);
+      const organization = pageDataRes.data;
+      // Never return a page identity different from the approved role's URN.
+      if (String(organization?.id)!==pageId || typeof organization?.localizedName!=="string") continue;
+      pagesData.push({
+        id:pageId,
+        name:organization.localizedName,
+        logo:organization.logoV2?.original ?? "",
+      });
+    }
     return pagesData;
   }
 
@@ -139,8 +141,12 @@ class Linkedin {
         };
       }
 
-      const { data } = await this._client.post("/rest/posts", payload);
-      return data;
+      const response = await this._client.post("/rest/posts", payload);
+      // The current Posts API returns 201 with an empty body and x-restli-id.
+      // Preserve a successful send if the optional ID is absent; do not retry
+      // a potentially already-published post just because tracing is missing.
+      const id = linkedInPostUrn(response.headers?.["x-restli-id"]) || linkedInPostUrn(response.data?.id);
+      return id ? { id } : response.data;
     } catch (err) {
       throw err;
     }
@@ -151,9 +157,7 @@ class Linkedin {
     try {
       // Fetch all posts from the organization
       console.log("Fetching Posts form Linkedin API");
-      const postsRes = await this._client.get("/rest/posts", {
-        params: { author: `urn:li:organization:${pageId}`, q: "author", count: 100 },
-      });
+      const postsRes = await this._client.get("/rest/posts?author="+encodeURIComponent(`urn:li:organization:${pageId}`)+"&q=author&count=100");
 
       const posts = postsRes.data.elements as Array<{
         id: string;
@@ -181,15 +185,9 @@ class Linkedin {
         // const reactionsRes = await this._client.get(`/rest/socialActions/${encodeURIComponent(postId)}`);
         // const reactionsData = reactionsRes.data;
 
-        const statsRes = await this._client.get(`/v2/organizationalEntityShareStatistics`,
-          {
-            params: {
-              q: "organizationalEntity",
-              organizationalEntity: `urn:li:organization:${pageId}`,
-              shares: postId,
-            },
-          }
-        );
+        const statsPath = linkedInShareStatsPath(pageId, postId);
+        if (!statsPath) continue;
+        const statsRes = await this._client.get(statsPath);
 
         const stats = statsRes.data.elements?.[0]?.totalShareStatistics;
         
